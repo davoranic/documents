@@ -471,6 +471,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if shelfWindow != nil { showWelcome(firstTime: firstTime) } else { welcomeWaiting = firstTime }
         // `--open <link>` opens one document as the app starts, for checking a
         // document window by hand in a test run.
+        // `--quiet` keeps such a test run from taking the keyboard or the
+        // front of the screen away from whatever the person is doing.
+        if CommandLine.arguments.contains("--quiet") {
+            NSApp.setActivationPolicy(.accessory)
+        }
         if let url = Self.flag("--open") {
             browser.open(url, keepingInApp: true)
             browser.showWaiting()

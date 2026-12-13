@@ -56,7 +56,9 @@ with its ✕ or with Edit again, and closing it loads the document again so the
 version Claude has just made is the one in view. While the panel is open, Show
 latest does the same without closing it. Comment and Share press Claude's own
 buttons, and are greyed out on documents where Claude does not offer them.
-Links followed out of the chat open in a document window of their own.
+Links followed out of the chat open in a document window of their own. Claude's own Ask Claude and Chat with Claude buttons on the
+document open the same panel, instead of taking the window away from the
+document.
 
 Search narrows the list. Removing is undone with ⌘Z. ⌘N adds a link, ⌘O opens
 what is selected.

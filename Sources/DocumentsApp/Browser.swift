@@ -101,7 +101,8 @@ final class BrowserController: NSObject {
         let ready = waiting
         waiting.removeAll()
         for controller in ready { controller.appear() }
-        NSApp.activate(ignoringOtherApps: true)
+        // A quiet test run (`--quiet`) is left in the background.
+        if NSApp.activationPolicy() == .regular { NSApp.activate(ignoringOtherApps: true) }
     }
 
     /// Tells every open document window that the setting changed.
@@ -192,6 +193,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     /// load, since the page draws them after it has said it has loaded.
     private var buttonCheck: Task<Void, Never>?
     private var titleWatcher: NSKeyValueObservation?
+    private var addressWatcher: NSKeyValueObservation?
+    private var chatAddressWatcher: NSKeyValueObservation?
     private var progressWatcher: NSKeyValueObservation?
     private let progress = NSProgressIndicator()
     /// Whether this page is one that carries the site's own navigation.
@@ -291,6 +294,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
         titleWatcher = web.observe(\.title, options: [.new]) { [weak self] web, _ in
             Task { @MainActor in self?.nameChanged(web.title) }
+        }
+        // Claude's own Ask Claude and Chat with Claude buttons open the chat
+        // panel instead of taking the window away from the document.
+        let catcher = PageMessages { [weak self] message in
+            guard message.name == ClaudeChatButtons.message, self?.onDocument == true else { return }
+            self?.openChat()
+        }
+        web.configuration.userContentController.add(catcher, name: ClaudeChatButtons.message)
+        web.configuration.userContentController.addUserScript(ClaudeChatButtons.catcher)
+        addressWatcher = web.observe(\.url, options: [.new]) { [weak self] web, _ in
+            Task { @MainActor in self?.addressChanged(web.url) }
         }
         progressWatcher = web.observe(\.estimatedProgress, options: [.new]) { [weak self] web, _ in
             Task { @MainActor in
@@ -510,15 +524,75 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        guard webView !== web, navigationAction.navigationType == .linkActivated,
-              navigationAction.targetFrame?.isMainFrame ?? true,
-              let url = navigationAction.request.url, url.host != "claude.ai"
-        else {
+        let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        guard let url = navigationAction.request.url, mainFrame else {
+            decisionHandler(.allow)
+            return
+        }
+        if webView === web {
+            // The document page leaving for Claude's chat: the chat opens
+            // beside the document instead.
+            if onDocument, Links.isClaudeChatAddress(url.absoluteString) {
+                decisionHandler(.cancel)
+                openChat()
+            } else {
+                decisionHandler(.allow)
+            }
+            return
+        }
+        // The chat panel going back to the document itself, as Claude's
+        // View artifact does: the document is already on the left.
+        if Links.isDocumentAddress(url.absoluteString), !Links.isClaudeChatAddress(url.absoluteString) {
+            decisionHandler(.cancel)
+            chatLeftForDocument()
+            return
+        }
+        guard navigationAction.navigationType == .linkActivated, url.host != "claude.ai" else {
             decisionHandler(.allow)
             return
         }
         decisionHandler(.cancel)
         followFromChat(url)
+    }
+
+    /// Claude moves between its own pages without loading them, so its
+    /// buttons are not always seen as navigations. Where the address ends up
+    /// is watched as well.
+    private func addressChanged(_ url: URL?) {
+        guard let text = url?.absoluteString, Links.isClaudeChatAddress(text),
+              Links.isDocumentAddress(link) else { return }
+        web.stopLoading()
+        if web.canGoBack { web.goBack() } else { web.load(URLRequest(url: address)) }
+        openChat()
+    }
+
+    fileprivate func chatAddressChanged(_ url: URL?) {
+        guard let chat, let text = url?.absoluteString else { return }
+        if Links.isDocumentAddress(text), !Links.isClaudeChatAddress(text) {
+            chatLeftForDocument()
+            return
+        }
+        hideClaudeSidebar(in: chat)
+    }
+
+    private func chatLeftForDocument() {
+        closeChat()
+        chat?.reset()
+    }
+
+    /// Claude's own sidebar is put away in the panel, a few times over the
+    /// seconds after a page appears, since Claude draws it late.
+    fileprivate func hideClaudeSidebar(in chat: ChatPanel) {
+        Task { @MainActor [weak chat] in
+            for wait in [0.3, 1, 2, 4] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let chat, chat.superview != nil else { return }
+                let pressed = (try? await chat.web.evaluateJavaScript(ClaudeSidebar.hide)) as? Bool
+                if pressed == true, ProcessInfo.processInfo.environment["DOCUMENTS_TRACE"] != nil {
+                    FileHandle.standardError.write(Data("chat sidebar put away\n".utf8))
+                }
+            }
+        }
     }
 
     private func followFromChat(_ url: URL) {
@@ -532,6 +606,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView !== web {
+            if let chat { hideClaudeSidebar(in: chat) }
             measureChat()
             return
         }
@@ -567,6 +642,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         titleWatcher?.invalidate()
         progressWatcher?.invalidate()
+        addressWatcher?.invalidate()
+        chatAddressWatcher?.invalidate()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: ClaudeChatButtons.message)
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -643,8 +721,10 @@ extension DocumentWindowController {
                     self.set(button, available: found == true)
                 }
                 if ProcessInfo.processInfo.environment["DOCUMENTS_TRACE"] != nil {
-                    let names = "JSON.stringify([...document.querySelectorAll('button, [role=\"button\"]')]"
-                        + ".map(b => (b.getAttribute('aria-label') || b.textContent || '').trim()).filter(n => n))"
+                    let names = "JSON.stringify([...document.querySelectorAll('button, [role=\"button\"], a[href]')]"
+                        + ".map(b => { const r = b.getBoundingClientRect(); return [(b.getAttribute('aria-label')"
+                        + " || b.textContent || '').trim().slice(0, 40), b.tagName, b.getAttribute('href'),"
+                        + " Math.round(r.left), Math.round(r.top)] }).filter(n => n[0]))"
                     let said = (try? await self.web.evaluateJavaScript(names)) as? String ?? "-"
                     FileHandle.standardError.write(Data("buttons after \(wait)s: \(said)\n".utf8))
                 }
@@ -666,13 +746,16 @@ extension DocumentWindowController {
         if chat?.superview != nil { closeChat() } else { openChat() }
     }
 
-    private func openChat() {
-        guard let window, let address = Links.editChatAddress(for: link) else { return }
+    fileprivate func openChat() {
+        guard chat?.superview == nil, let window, let address = Links.editChatAddress(for: link) else { return }
         let panel = chat ?? ChatPanel(close: { [weak self] in self?.closeChat() })
         if chat == nil {
             panel.web.customUserAgent = web.customUserAgent
             panel.web.navigationDelegate = self
             panel.web.uiDelegate = self
+            chatAddressWatcher = panel.web.observe(\.url, options: [.new]) { [weak self] web, _ in
+                Task { @MainActor in self?.chatAddressChanged(web.url) }
+            }
             chat = panel
         }
 
@@ -730,7 +813,15 @@ extension DocumentWindowController {
           }).filter(b => b[2] > 0),
           box: (() => { const t = document.querySelector('[contenteditable="true"], textarea');
             if (!t) return null; const r = t.getBoundingClientRect();
-            return [Math.round(r.left), Math.round(r.width)]; })()})
+            return [Math.round(r.left), Math.round(r.width)]; })(),
+          shown: [...document.querySelectorAll('button, a[href], [role="button"], h1, h2')].filter(e => {
+            const r = e.getBoundingClientRect();
+            return r.width > 2 && r.height > 2 && r.right > 0 && r.left < innerWidth && r.top < innerHeight
+              && getComputedStyle(e).visibility !== 'hidden';
+          }).map(e => { const r = e.getBoundingClientRect();
+            return [(e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 40), e.tagName,
+              Math.round(r.left), Math.round(r.top)]; }),
+          text: document.body.innerText.slice(0, 400)})
         """
         chat.web.evaluateJavaScript(asked) { value, error in
             let said = "chat panel=\(chat.bounds.width) \(value.map { "\($0)" } ?? "\(error.map { "\($0)" } ?? "-")")\n"

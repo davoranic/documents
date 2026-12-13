@@ -57,6 +57,25 @@ extension Links {
     }
 }
 
+extension Links {
+    /// Whether an address is one of Claude's own chat pages rather than a
+    /// document: a chat, a task, a new chat, or a document's way into its chat
+    /// (`/artifact/<id>/chat`). Claude's own Ask Claude and Chat with Claude
+    /// buttons go to these, and in a document window they open the chat
+    /// panel instead of replacing the document.
+    static func isClaudeChatAddress(_ url: String) -> Bool {
+        guard let parts = URLComponents(string: url), parts.scheme == "https", parts.host == "claude.ai"
+        else { return false }
+        let pieces = parts.path.split(separator: "/")
+        guard let first = pieces.first else { return false }
+        switch first {
+        case "chat", "cowork", "new", "task": return true
+        case "artifact": return pieces.count >= 3 && pieces[2] == "chat"
+        default: return false
+        }
+    }
+}
+
 // MARK: - Claude's own buttons
 
 /// Claude's buttons that the bar presses, found by the names they give to
@@ -93,6 +112,79 @@ enum ClaudeButton: String, CaseIterable {
           return false;
         })()
         """
+    }
+}
+
+/// Claude's own buttons on a document page that would leave the document for
+/// Claude's chat. A press on one is caught before Claude sees it, and the
+/// window opens its chat panel instead. If Claude renames them, they go back
+/// to what they did before: the window then notices the page leaving for a
+/// chat address, steps back to the document and opens the panel all the same.
+enum ClaudeChatButtons {
+    static let names = ["Ask Claude", "Chat with Claude"]
+    static let message = "documentsChat"
+
+    static var catcher: WKUserScript {
+        let list = names.map { "'\($0)'" }.joined(separator: ", ")
+        let source = """
+        (() => {
+          if (!location.pathname.startsWith('/artifact/')) return;
+          const names = [\(list)];
+          const caught = (event) => {
+            const b = event.target.closest && event.target.closest('button, [role="button"], a');
+            if (!b) return false;
+            const name = (b.getAttribute('aria-label') || b.textContent || '').trim();
+            return names.includes(name);
+          };
+          for (const kind of ['pointerdown', 'mousedown', 'click']) {
+            window.addEventListener(kind, (event) => {
+              if (!caught(event)) return;
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              if (kind === 'click') window.webkit.messageHandlers.\(message).postMessage('open');
+            }, true);
+          }
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+}
+
+/// Puts Claude's own sidebar away in the chat panel, if it is showing, with
+/// Claude's own Hide sidebar button. Claude already does this by itself at the
+/// panel's widths; this is for when it does not. If Claude renames the
+/// button, nothing is pressed and the sidebar stays as Claude left it.
+enum ClaudeSidebar {
+    static let hide = """
+    (() => {
+      const nav = [...document.querySelectorAll('nav')].find(n => {
+        const r = n.getBoundingClientRect();
+        return r.width > 0 && r.right > 0 && getComputedStyle(n).visibility !== 'hidden';
+      });
+      if (!nav) return false;
+      for (const b of document.querySelectorAll('button, [role="button"]')) {
+        const name = (b.getAttribute('aria-label') || b.textContent || '').trim();
+        if ((name === 'Hide sidebar' || name === 'Close sidebar') && b.getClientRects().length > 0) {
+          b.click();
+          return true;
+        }
+      }
+      return false;
+    })()
+    """
+}
+
+/// Hands messages from a page to its window without the page's web view
+/// keeping the window alive.
+final class PageMessages: NSObject, WKScriptMessageHandler {
+    private let received: @MainActor (WKScriptMessage) -> Void
+
+    init(_ received: @escaping @MainActor (WKScriptMessage) -> Void) {
+        self.received = received
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated { received(message) }
     }
 }
 
@@ -248,6 +340,13 @@ final class ChatPanel: NSView {
         guard !started else { return }
         started = true
         web.load(URLRequest(url: address))
+    }
+
+    /// Empties the panel, so the next Edit loads the chat afresh.
+    func reset() {
+        started = false
+        web.stopLoading()
+        web.loadHTMLString("", baseURL: nil)
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {

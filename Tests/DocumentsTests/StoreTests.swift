@@ -182,3 +182,13 @@ private func tempStore(_ name: String) -> Store {
     #expect(!ClaudeButton.share.script(press: false).contains("click()"))
     #expect(ClaudeButton.share.script(press: true).contains("click()"))
 }
+
+@Test func claudesChatPagesAreToldFromDocuments() {
+    #expect(Links.isClaudeChatAddress("https://claude.ai/chat/abc?artifact=def"))
+    #expect(Links.isClaudeChatAddress("https://claude.ai/cowork/abc?artifact=def"))
+    #expect(Links.isClaudeChatAddress("https://claude.ai/new"))
+    #expect(Links.isClaudeChatAddress("https://claude.ai/artifact/abc/chat?via=edit_with_claude"))
+    #expect(!Links.isClaudeChatAddress("https://claude.ai/artifact/abc"))
+    #expect(!Links.isClaudeChatAddress("https://claude.ai/"))
+    #expect(!Links.isClaudeChatAddress("https://example.com/chat/abc"))
+}
