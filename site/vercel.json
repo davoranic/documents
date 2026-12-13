@@ -1,0 +1,12 @@
+{
+  "cleanUrls": true,
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noai, noimageai" },
+        { "key": "TDM-Reservation", "value": "1" }
+      ]
+    }
+  ]
+}
