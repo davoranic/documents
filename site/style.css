@@ -171,6 +171,20 @@ code { font: .88em var(--mono); background: var(--sunk); padding: .1em .4em; bor
 .tool__line .k { font: .8125rem var(--mono); color: var(--muted); padding-top: .15rem; }
 .tool__result { margin-top: 1rem; display: flex; align-items: center; gap: .5rem; color: var(--ok); font-weight: 600; font-size: .9375rem; }
 
+/* Edit beside the document, drawn */
+.split { display: grid; grid-template-columns: 1.35fr 1fr; background: var(--page); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; min-height: 17rem; }
+.split__doc { position: relative; padding: 1.5rem 1.25rem 3.25rem; display: grid; gap: .6rem; align-content: start; background: var(--surface); }
+.ln { display: block; height: .5rem; border-radius: 99px; background: var(--sunk); }
+.ln--title { height: .8rem; width: 70%; background: var(--text); opacity: .85; margin-bottom: .4rem; }
+.ln--short { width: 60%; }
+.split__bar { position: absolute; left: .75rem; right: .75rem; bottom: .9rem; display: flex; flex-wrap: wrap; gap: .25rem; justify-content: flex-end; }
+.pill { font-size: .625rem; font-weight: 600; padding: .25rem .45rem; border-radius: 99px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
+.pill--on { background: var(--accent); color: var(--on-accent); }
+.split__chat { border-left: 1px solid var(--border); padding: 1.25rem 1rem; display: flex; flex-direction: column; gap: .6rem; }
+.bubble { font-size: .8125rem; line-height: 1.35; padding: .55rem .7rem; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); max-width: 92%; }
+.bubble--me { align-self: flex-end; background: var(--accent-soft); border-color: transparent; }
+.split__input { margin-top: auto; height: 2rem; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); }
+
 /* Cards */
 .subhead { text-align: center; margin-top: clamp(3.5rem, 8vw, 6rem); }
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; margin-top: 2rem; }
