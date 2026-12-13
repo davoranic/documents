@@ -88,6 +88,7 @@ code { font: .88em var(--mono); background: var(--sunk); padding: .1em .4em; bor
 .lead { font-size: 1.125rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
 .lead--large { font-size: clamp(1.125rem, 1rem + .6vw, 1.375rem); line-height: 1.4; }
 .muted { color: var(--muted); }
+.nowrap { white-space: nowrap; }
 .small { font-size: .9375rem; }
 .caption { font-size: .8125rem; color: var(--muted); }
 .label { font-size: .8125rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-text); }
