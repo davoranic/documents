@@ -1,0 +1,290 @@
+//  EditPanel.swift
+//  Editing a Claude document without leaving its window.
+//
+//  A Claude document's window has a slim bar along its foot: Edit, Comment,
+//  Share, Copy link, and when the document was last touched. Edit opens
+//  Claude's chat for the document in a panel on the right of the same window,
+//  with the document still in view on the left.
+//
+//  Claude's own "Chat with Claude" button cannot be used for this: pressing it
+//  replaces the whole page with a full Claude page, sidebar and all. So the
+//  window makes the split itself, with a second web view that loads the
+//  address that button goes to.
+//
+//  Comment and Share are Claude's own buttons. They sit in the bar at the top
+//  of Claude's page, which the window keeps out of sight, so the bar here
+//  presses them on the reader's behalf.
+
+import AppKit
+import SwiftUI
+import WebKit
+import DocumentsCore
+
+// MARK: - Sizes
+
+enum EditLayout {
+    /// Height of the bar along the foot of a Claude document.
+    static let barHeight: CGFloat = 36
+    /// The chat panel's width when it first opens. Measured in December
+    /// 2026: from 139 to 442 points wide, Claude's chat page puts its own
+    /// sidebar away behind a Show sidebar button and shows the conversation
+    /// alone, with its message box 90 points narrower than the panel. At 440
+    /// the box is about 350 wide, as roomy as Claude's own narrow layouts.
+    static let panelWidth: CGFloat = 440
+    /// At 360 the message box is about 270 wide; narrower than that it
+    /// crowds its own buttons.
+    static let panelMinimum: CGFloat = 360
+    /// The least room the document keeps beside the panel.
+    static let documentMinimum: CGFloat = 360
+}
+
+// MARK: - The address of a document's chat
+
+extension Links {
+    /// The address Claude's own "Chat with Claude" button goes to for a
+    /// document: `https://claude.ai/artifact/<id>/chat?via=edit_with_claude`.
+    /// Nil when the address is not a Claude document.
+    static func editChatAddress(for url: String) -> URL? {
+        guard isDocumentAddress(url), var parts = URLComponents(string: url) else { return nil }
+        // Only `/artifact/<id>` is kept: anything after it, the query and the
+        // `#…` part belong to the document page, not to its chat.
+        let pieces = parts.path.split(separator: "/")
+        guard pieces.count >= 2, pieces[0] == "artifact", !pieces[1].isEmpty else { return nil }
+        parts.path = "/artifact/\(pieces[1])/chat"
+        parts.queryItems = [URLQueryItem(name: "via", value: "edit_with_claude")]
+        parts.fragment = nil
+        return parts.url
+    }
+}
+
+// MARK: - Claude's own buttons
+
+/// Claude's buttons that the bar presses, found by the names they give to
+/// assistive technology. Their look and place on the page change; their names
+/// are what screen readers rely on, so they change least.
+enum ClaudeButton: String, CaseIterable {
+    case comment
+    /// What the Comment button becomes once it has been pressed: Claude is
+    /// taking comments until it is pressed.
+    case doneCommenting
+    case share
+
+    /// The script that finds the button, and presses it when asked. It
+    /// answers whether the button is on the page.
+    func script(press: Bool) -> String {
+        let match: String
+        switch self {
+        case .comment: match = "name === 'Comment'"
+        case .doneCommenting: match = "name === 'Done commenting'"
+        case .share: match = "name.startsWith('Share')"
+        }
+        return """
+        (() => {
+          for (const b of document.querySelectorAll('button, [role="button"], [role="checkbox"]')) {
+            const name = (b.getAttribute('aria-label') || b.textContent || '').trim();
+            // A button that is not drawn, such as one in a closed menu, is
+            // not one the reader could have pressed.
+            if (\(match) && b.getClientRects().length > 0) {
+              if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+              \(press ? "b.click();" : "")
+              return true;
+            }
+          }
+          return false;
+        })()
+        """
+    }
+}
+
+// MARK: - A view that tells its owner when it changes size
+
+/// A plain view that hands its own layout to its owner. The document's page
+/// is not simply stretched to fit: it is made taller than its view to keep
+/// Claude's bar out of sight, so whoever owns it has to place it.
+final class LaidOutView: NSView {
+    var onLayout: (() -> Void)?
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        if let onLayout { onLayout() } else { super.resizeSubviews(withOldSize: oldSize) }
+    }
+}
+
+// MARK: - The bar along the foot
+
+@MainActor
+final class DocumentBarModel: ObservableObject {
+    @Published var editing = false
+    @Published var canComment = false
+    /// Claude is taking comments on the document.
+    @Published var commenting = false
+    @Published var canShare = false
+    @Published var copied = false
+    /// When the document was last opened or saved on the shelf: nil when it
+    /// is not on the shelf.
+    @Published var touched: Date?
+
+    var edit: () -> Void = {}
+    var comment: () -> Void = {}
+    var share: () -> Void = {}
+    var copyLink: () -> Void = {}
+    var showLatest: () -> Void = {}
+}
+
+struct DocumentBar: View {
+    @ObservedObject var model: DocumentBarModel
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 4) {
+            BarButton(title: "Edit", symbol: "pencil", on: model.editing,
+                      help: model.editing ? "Close the chat with Claude" : "Change this document by asking Claude",
+                      action: model.edit)
+            BarButton(title: model.commenting ? "Done commenting" : "Comment", symbol: "text.bubble",
+                      on: model.commenting,
+                      help: model.commenting ? "Stop commenting"
+                          : model.canComment ? "Comment on this document" : "Claude offers no comments on this document",
+                      action: model.comment)
+                .disabled(!model.canComment && !model.commenting)
+            BarButton(title: "Share", symbol: "square.and.arrow.up",
+                      help: model.canShare ? "Choose who can see this document" : "Claude offers no sharing here",
+                      action: model.share)
+                .disabled(!model.canShare)
+            BarButton(title: model.copied ? "Copied" : "Copy link",
+                      symbol: model.copied ? "checkmark" : "link",
+                      help: "Copy this document's link",
+                      action: model.copyLink)
+            if model.editing {
+                BarButton(title: "Show latest", symbol: "arrow.clockwise",
+                          help: "Load the document again, to see what Claude has changed",
+                          action: model.showLatest)
+            }
+            Spacer(minLength: 8)
+            if let touched = model.touched {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    HStack(spacing: 3) {
+                        Image(systemName: "clock")
+                        Text(ShelfModel.ago(touched, now: context.date))
+                    }
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Skin.muted(scheme))
+                    .lineLimit(1)
+                    .help("Last opened or saved on your shelf")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Last touched " + ShelfModel.ago(touched, now: context.date))
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Skin.page(scheme))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Skin.border(scheme)).frame(height: 1)
+        }
+    }
+}
+
+private struct BarButton: View {
+    let title: String
+    let symbol: String
+    var on = false
+    let help: String
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                Text(title)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(on ? Skin.accent(scheme) : Skin.text(scheme))
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(fill, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(title)
+    }
+
+    private var fill: Color {
+        if on { return Skin.accent(scheme).opacity(0.14) }
+        return hovering && enabled ? Skin.sunk(scheme) : .clear
+    }
+}
+
+// MARK: - The chat panel
+
+/// Claude's chat for one document, on the right of its window.
+@MainActor
+final class ChatPanel: NSView {
+    let web: WKWebView
+    private let header: NSHostingView<ChatPanelHeader>
+    /// Set once the chat has been asked for. Each time Claude's chat address
+    /// is loaded it may start a new conversation in the reader's account, so
+    /// it is loaded once per window and kept while the window is open.
+    private(set) var started = false
+
+    init(close: @escaping () -> Void) {
+        web = WKWebView(frame: .zero, configuration: .documentConfiguration())
+        header = NSHostingView(rootView: ChatPanelHeader(close: close))
+        super.init(frame: NSRect(x: 0, y: 0, width: EditLayout.panelWidth, height: 600))
+        web.underPageBackgroundColor = .windowBackgroundColor
+        web.allowsMagnification = true
+        addSubview(web)
+        addSubview(header)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func start(_ address: URL) {
+        guard !started else { return }
+        started = true
+        web.load(URLRequest(url: address))
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        let height = EditLayout.barHeight
+        header.frame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        web.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - height))
+    }
+}
+
+struct ChatPanelHeader: View {
+    let close: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "pencil")
+                .foregroundStyle(Skin.accent(scheme))
+                .accessibilityHidden(true)
+            Text("Edit with Claude")
+                .foregroundStyle(Skin.text(scheme))
+            Spacer()
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .frame(width: 24, height: 24)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Skin.muted(scheme))
+            .help("Close the chat")
+            .accessibilityLabel("Close chat")
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Skin.page(scheme))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Skin.border(scheme)).frame(height: 1)
+        }
+    }
+}

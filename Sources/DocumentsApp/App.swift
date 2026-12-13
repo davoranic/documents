@@ -469,6 +469,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // moment every time after. --show-onboarding shows the three again.
         let firstTime = !WelcomeController.seen || CommandLine.arguments.contains("--show-onboarding")
         if shelfWindow != nil { showWelcome(firstTime: firstTime) } else { welcomeWaiting = firstTime }
+        // `--open <link>` opens one document as the app starts, for checking a
+        // document window by hand in a test run.
+        if let url = Self.flag("--open") {
+            browser.open(url, keepingInApp: true)
+            browser.showWaiting()
+        }
         // Links saved by another program with no name yet get one in the background.
         for link in model.links where link.title.isEmpty {
             browser.lookUpName(of: link.url)

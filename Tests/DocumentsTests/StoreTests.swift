@@ -163,3 +163,22 @@ private func tempStore(_ name: String) -> Store {
     #expect(!Links.isDocumentAddress("https://example.com/report"))
     #expect(!Links.isDocumentAddress(""))
 }
+
+@Test func aDocumentsChatIsFoundFromItsAddress() {
+    #expect(Links.editChatAddress(for: "https://claude.ai/artifact/abc")?.absoluteString
+            == "https://claude.ai/artifact/abc/chat?via=edit_with_claude")
+    // Its query, its `#…` part and anything after the id belong to the page.
+    #expect(Links.editChatAddress(for: "https://claude.ai/artifact/abc/?x=1#top")?.absoluteString
+            == "https://claude.ai/artifact/abc/chat?via=edit_with_claude")
+    #expect(Links.editChatAddress(for: "https://claude.ai/chat/abc") == nil)
+    #expect(Links.editChatAddress(for: "https://claude.ai/artifact/") == nil)
+    #expect(Links.editChatAddress(for: "https://example.com/artifact/abc") == nil)
+}
+
+@Test func claudesButtonsAreFoundByName() {
+    #expect(ClaudeButton.comment.script(press: false).contains("name === 'Comment'"))
+    #expect(ClaudeButton.doneCommenting.script(press: false).contains("name === 'Done commenting'"))
+    #expect(ClaudeButton.share.script(press: false).contains("name.startsWith('Share')"))
+    #expect(!ClaudeButton.share.script(press: false).contains("click()"))
+    #expect(ClaudeButton.share.script(press: true).contains("click()"))
+}

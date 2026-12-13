@@ -8,6 +8,7 @@
 //  of the one app, so there is no socket and no helper process.
 
 import AppKit
+import SwiftUI
 import WebKit
 import DocumentsCore
 
@@ -23,6 +24,9 @@ Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
 /// document, so the page is shifted up by this much to keep that bar out of
 /// view. Switched off in Settings, or with ⌘⇧B.
 private let claudeBarHeight: CGFloat = 45
+
+/// The narrowest a document window can be made, with the chat put away.
+private let documentWindowMinimumWidth: CGFloat = 360
 
 @MainActor
 final class BrowserController: NSObject {
@@ -57,9 +61,11 @@ final class BrowserController: NSObject {
     var count: Int { open.count }
 
     /// Shows a document, bringing its window forward if it is already up.
-    func open(_ url: String) {
+    /// `keepingInApp` is for links followed from inside a document window,
+    /// which open here even when documents are set to open in the browser.
+    func open(_ url: String, keepingInApp: Bool = false) {
         guard Links.valid(url), let address = URL(string: url) else { return }
-        if Defaults.opensInWebBrowserNow {
+        if Defaults.opensInWebBrowserNow && !keepingInApp {
             NSWorkspace.shared.open(address)
             return
         }
@@ -71,6 +77,7 @@ final class BrowserController: NSObject {
         }
         let controller = DocumentWindowController(address: address, link: url, store: store)
         controller.shelfAsked = { [weak self] window in self?.shelfAsked?(window) }
+        controller.openLink = { [weak self] url in self?.open(url, keepingInApp: true) }
         controller.closed = { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.open.removeAll { $0 === controller }
@@ -161,12 +168,29 @@ extension WKWebViewConfiguration {
 
 /// One window showing a saved document.
 @MainActor
-final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate,
+    NSSplitViewDelegate {
     let link: String
     private let address: URL
     private let store: Store
     private let web: WKWebView
-    private let page = NSView()
+    /// The window's whole content: the split above, the bar along the foot.
+    private let root = LaidOutView()
+    /// The document on the left and, while editing, Claude's chat on the right.
+    private let split = NSSplitView()
+    /// The document's side of the split. It clips the page, which is drawn
+    /// taller than it to keep Claude's bar out of sight.
+    private let page = LaidOutView()
+    private let barModel = DocumentBarModel()
+    private let bar: NSHostingView<DocumentBar>
+    /// Claude's chat for this document, made the first time Edit is pressed
+    /// and kept until the window closes.
+    private var chat: ChatPanel?
+    /// The window's frame before it was widened to make room for the chat.
+    private var frameBeforeChat: NSRect?
+    /// Claude's own buttons are looked for again a few times after each page
+    /// load, since the page draws them after it has said it has loaded.
+    private var buttonCheck: Task<Void, Never>?
     private var titleWatcher: NSKeyValueObservation?
     private var progressWatcher: NSKeyValueObservation?
     private let progress = NSProgressIndicator()
@@ -178,12 +202,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     var closed: (() -> Void)?
     /// The Documents button was pressed in this window.
     var shelfAsked: ((NSWindow) -> Void)?
+    /// A link from the chat panel that is not for the panel itself: it opens
+    /// in a document window of its own.
+    var openLink: ((String) -> Void)?
 
     init(address: URL, link: String, store: Store) {
         self.link = link
         self.address = address
         self.store = store
         self.web = WKWebView(frame: .zero, configuration: .documentConfiguration())
+        self.bar = NSHostingView(rootView: DocumentBar(model: barModel))
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 820),
@@ -207,7 +235,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         // last. Letting these become tabs of one another would put a tab bar
         // above a page that is already laid out, moving it down as it appears.
         window.tabbingMode = .disallowed
-        window.minSize = NSSize(width: 360, height: 300)
+        window.minSize = NSSize(width: documentWindowMinimumWidth, height: 300)
         super.init(window: window)
 
         window.delegate = self
@@ -229,11 +257,22 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         // itself here unless it is told to.
         page.clipsToBounds = true
         page.addSubview(web)
-        window.contentView = page
+        page.onLayout = { [weak self] in self?.layOutPage() }
+
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.delegate = self
+        split.addSubview(page)
+        root.addSubview(split)
+        root.addSubview(bar)
+        root.onLayout = { [weak self] in self?.layOutRoot() }
+        window.contentView = root
+        setUpBar()
         // Whether this address is a document is known before anything is
         // drawn, so the page is lifted into place for its very first layout
         // rather than jumping up once its title has been read.
         onDocument = Links.isDocumentAddress(link)
+        layOutRoot()
         layOutPage()
 
         progress.style = .bar
@@ -373,6 +412,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         layOutPage()
     }
 
+    /// The bar along the foot, shown only on a Claude document, and the split
+    /// above it taking the rest.
+    private func layOutRoot() {
+        let bounds = root.bounds
+        let barShown = onDocument
+        bar.isHidden = !barShown
+        let barHeight = barShown ? EditLayout.barHeight : 0
+        bar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: EditLayout.barHeight)
+        split.frame = NSRect(x: 0, y: barHeight, width: bounds.width, height: max(0, bounds.height - barHeight))
+    }
+
     private func layOutPage() {
         let bounds = page.bounds
         let shift = (Defaults.hidesSiteNavigationNow && onDocument) ? claudeBarHeight : 0
@@ -393,7 +443,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
     }
 
-    func windowDidResize(_ notification: Notification) { layOutPage() }
+    func windowDidResize(_ notification: Notification) {
+        layOutRoot()
+        layOutPage()
+    }
 
     // MARK: - Naming the document
 
@@ -421,9 +474,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     /// after they are already looking at it, which is the one thing a document
     /// window must not do.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === web else { return }
+        barModel.canComment = false
+        barModel.commenting = false
+        barModel.canShare = false
         let wanted = Links.isDocumentAddress(webView.url?.absoluteString ?? "")
         guard wanted != onDocument else { return }
         onDocument = wanted
+        layOutRoot()
         layOutPage()
     }
 
@@ -433,12 +491,51 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        // A link meant for a new window opens in this one instead.
-        if let url = navigationAction.request.url { webView.load(URLRequest(url: url)) }
+        guard let url = navigationAction.request.url else { return nil }
+        if webView === web {
+            // A link meant for a new window opens in this one instead.
+            webView.load(URLRequest(url: url))
+        } else {
+            // From the chat, it opens beside it, so the chat is not lost.
+            followFromChat(url)
+        }
         return nil
     }
 
+    /// The chat panel keeps to Claude's own pages. A link the reader follows
+    /// out of it, to anywhere else, opens in a document window of its own,
+    /// still inside this app.
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        guard webView !== web, navigationAction.navigationType == .linkActivated,
+              navigationAction.targetFrame?.isMainFrame ?? true,
+              let url = navigationAction.request.url, url.host != "claude.ai"
+        else {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+        followFromChat(url)
+    }
+
+    private func followFromChat(_ url: URL) {
+        let text = url.absoluteString
+        if Links.pageKey(text) == Links.pageKey(link) {
+            showLatest()
+        } else if Links.valid(text) {
+            openLink?(text)
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView !== web {
+            measureChat()
+            return
+        }
+        lookForClaudeButtons()
         progress.isHidden = true
         nameChanged(webView.title)
         measurePage()
@@ -462,12 +559,219 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     func windowWillClose(_ notification: Notification) {
+        buttonCheck?.cancel()
+        if let chat {
+            chat.web.stopLoading()
+            chat.web.navigationDelegate = nil
+            chat.web.uiDelegate = nil
+        }
         titleWatcher?.invalidate()
         progressWatcher?.invalidate()
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil
         closed?()
+    }
+}
+
+// MARK: - Editing, commenting and sharing
+
+extension DocumentWindowController {
+
+    fileprivate func setUpBar() {
+        barModel.edit = { [weak self] in self?.toggleChat() }
+        barModel.comment = { [weak self] in
+            guard let self else { return }
+            self.press(self.barModel.commenting ? .doneCommenting : .comment)
+        }
+        barModel.share = { [weak self] in self?.press(.share) }
+        barModel.copyLink = { [weak self] in self?.copyLink() }
+        barModel.showLatest = { [weak self] in self?.showLatest() }
+        refreshTouched()
+    }
+
+    /// When the document was last opened or saved, as the shelf has it. Left
+    /// out when the document is not on the shelf.
+    private func refreshTouched() {
+        let key = Links.pageKey(link)
+        guard let saved = (try? store.list())?.first(where: { Links.pageKey($0.url) == key }) else {
+            barModel.touched = nil
+            return
+        }
+        barModel.touched = Filing(beside: store).read().lastActivity(of: saved)
+    }
+
+    private func copyLink() {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(link, forType: .string)
+        barModel.copied = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            self?.barModel.copied = false
+        }
+    }
+
+    /// Loads the document again, to show what Claude has changed in it.
+    func showLatest() {
+        web.reload()
+    }
+
+    // MARK: Claude's own buttons
+
+    /// Presses one of Claude's own buttons, out of sight at the top of the
+    /// page, then looks again at what Claude shows: pressing Comment turns it
+    /// into Done commenting, and a button that has gone is greyed out.
+    private func press(_ button: ClaudeButton) {
+        web.evaluateJavaScript(button.script(press: true)) { [weak self] _, _ in
+            self?.lookForClaudeButtons(after: [0.3, 1])
+        }
+    }
+
+    /// Looks for Claude's Comment and Share buttons after a page has loaded,
+    /// and a few times more over the next seconds, since Claude draws them
+    /// after its page reports that it has loaded.
+    fileprivate func lookForClaudeButtons(after waits: [Double] = [0, 1, 2, 4, 8]) {
+        buttonCheck?.cancel()
+        refreshTouched()
+        buttonCheck = Task { @MainActor [weak self] in
+            for wait in waits {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled, let self else { return }
+                for button in ClaudeButton.allCases {
+                    let found = (try? await self.web.evaluateJavaScript(button.script(press: false))) as? Bool
+                    self.set(button, available: found == true)
+                }
+                if ProcessInfo.processInfo.environment["DOCUMENTS_TRACE"] != nil {
+                    let names = "JSON.stringify([...document.querySelectorAll('button, [role=\"button\"]')]"
+                        + ".map(b => (b.getAttribute('aria-label') || b.textContent || '').trim()).filter(n => n))"
+                    let said = (try? await self.web.evaluateJavaScript(names)) as? String ?? "-"
+                    FileHandle.standardError.write(Data("buttons after \(wait)s: \(said)\n".utf8))
+                }
+            }
+        }
+    }
+
+    private func set(_ button: ClaudeButton, available: Bool) {
+        switch button {
+        case .comment: if barModel.canComment != available { barModel.canComment = available }
+        case .doneCommenting: if barModel.commenting != available { barModel.commenting = available }
+        case .share: if barModel.canShare != available { barModel.canShare = available }
+        }
+    }
+
+    // MARK: The chat panel
+
+    private func toggleChat() {
+        if chat?.superview != nil { closeChat() } else { openChat() }
+    }
+
+    private func openChat() {
+        guard let window, let address = Links.editChatAddress(for: link) else { return }
+        let panel = chat ?? ChatPanel(close: { [weak self] in self?.closeChat() })
+        if chat == nil {
+            panel.web.customUserAgent = web.customUserAgent
+            panel.web.navigationDelegate = self
+            panel.web.uiDelegate = self
+            chat = panel
+        }
+
+        // Make room for the chat when the window has too little: the window
+        // grows, as far as its screen allows, and gives the room back when the
+        // chat closes.
+        let wanted = EditLayout.documentMinimum + EditLayout.panelWidth + split.dividerThickness
+        if split.bounds.width < wanted, let screen = window.screen ?? NSScreen.main {
+            frameBeforeChat = window.frame
+            var frame = window.frame
+            frame.size.width += wanted - split.bounds.width
+            window.setFrame(Screens.keeping(frame, within: screen), display: true)
+        } else {
+            frameBeforeChat = nil
+        }
+
+        window.minSize.width = EditLayout.documentMinimum + EditLayout.panelMinimum + split.dividerThickness
+        let width = max(EditLayout.panelMinimum,
+                        min(EditLayout.panelWidth,
+                            split.bounds.width - EditLayout.documentMinimum - split.dividerThickness))
+        panel.frame = NSRect(x: split.bounds.width - width, y: 0, width: width, height: split.bounds.height)
+        split.addSubview(panel)
+        split.adjustSubviews()
+        split.setPosition(split.bounds.width - width - split.dividerThickness, ofDividerAt: 0)
+        barModel.editing = true
+        panel.start(address)
+        window.makeFirstResponder(panel.web)
+    }
+
+    /// Puts the chat away and loads the document again, so what is in view
+    /// is the version Claude has just made. The chat itself is kept, so
+    /// pressing Edit again brings back the same conversation.
+    fileprivate func closeChat() {
+        guard let panel = chat, panel.superview != nil else { return }
+        panel.removeFromSuperview()
+        split.adjustSubviews()
+        window?.minSize.width = documentWindowMinimumWidth
+        barModel.editing = false
+        if let before = frameBeforeChat, let window {
+            frameBeforeChat = nil
+            window.setFrame(before, display: true)
+        }
+        showLatest()
+    }
+
+    /// `DOCUMENTS_TRACE=1` prints how Claude's chat lays itself out at the
+    /// panel's width: the page's own width, and every sidebar it shows.
+    fileprivate func measureChat() {
+        guard ProcessInfo.processInfo.environment["DOCUMENTS_TRACE"] != nil, let chat else { return }
+        let asked = """
+        JSON.stringify({url: location.href, width: innerWidth,
+          bars: [...document.querySelectorAll('nav, aside, [class*="sidebar" i]')].map(e => {
+            const r = e.getBoundingClientRect();
+            return [e.tagName, Math.round(r.left), Math.round(r.width), getComputedStyle(e).visibility];
+          }).filter(b => b[2] > 0),
+          box: (() => { const t = document.querySelector('[contenteditable="true"], textarea');
+            if (!t) return null; const r = t.getBoundingClientRect();
+            return [Math.round(r.left), Math.round(r.width)]; })()})
+        """
+        chat.web.evaluateJavaScript(asked) { value, error in
+            let said = "chat panel=\(chat.bounds.width) \(value.map { "\($0)" } ?? "\(error.map { "\($0)" } ?? "-")")\n"
+            FileHandle.standardError.write(Data(said.utf8))
+        }
+    }
+
+    // MARK: Split view
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat,
+                   ofSubviewAt index: Int) -> CGFloat {
+        max(proposed, EditLayout.documentMinimum)
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat,
+                   ofSubviewAt index: Int) -> CGFloat {
+        min(proposed, splitView.bounds.width - EditLayout.panelMinimum - splitView.dividerThickness)
+    }
+
+    func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
+
+    /// When the window is resized, the document takes the change and the chat
+    /// keeps the width it was given, until the document is down to its
+    /// narrowest; then the chat gives way too, down to its own narrowest.
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        let bounds = splitView.bounds
+        guard let panel = chat, panel.superview === splitView else {
+            page.frame = bounds
+            return
+        }
+        let divider = splitView.dividerThickness
+        let room = bounds.width - divider
+        let width = max(EditLayout.panelMinimum,
+                        min(panel.frame.width, room - EditLayout.documentMinimum))
+        page.frame = NSRect(x: 0, y: 0, width: max(0, room - width), height: bounds.height)
+        panel.frame = NSRect(x: bounds.width - width, y: 0, width: width, height: bounds.height)
+    }
+
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard ProcessInfo.processInfo.environment["DOCUMENTS_TRACE"] != nil else { return }
+        measureChat()
     }
 }
 

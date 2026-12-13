@@ -48,6 +48,16 @@ it — its title, your account, Start chat, Share — is kept out of view. That
 happens only on the document itself, never on a sign-in page or anywhere a link
 leads. ⌘⇧B, and Settings, turn it off.
 
+A Claude document has a slim bar along its foot instead: Edit, Comment, Share,
+Copy link, and when it was last opened or saved on the shelf. Edit opens
+Claude's chat for the document in a panel on the right of the same window, with
+the document still in view on the left; the divider moves, the panel closes
+with its ✕ or with Edit again, and closing it loads the document again so the
+version Claude has just made is the one in view. While the panel is open, Show
+latest does the same without closing it. Comment and Share press Claude's own
+buttons, and are greyed out on documents where Claude does not offer them.
+Links followed out of the chat open in a document window of their own.
+
 Search narrows the list. Removing is undone with ⌘Z. ⌘N adds a link, ⌘O opens
 what is selected.
 
