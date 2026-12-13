@@ -79,7 +79,7 @@ private struct GeneralSettings: View {
 // MARK: - Connectors
 
 @MainActor
-private final class ConnectorModel: ObservableObject {
+final class ConnectorModel: ObservableObject {
     @Published var states: [Connectors.State] = []
     /// The connector being switched over, while it is being switched.
     @Published var working: String?

@@ -445,6 +445,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(0)
         }
+        if let file = Self.flag("--connect-first") {
+            // Draws the empty shelf's "connect Claude" screen to a picture and quits.
+            let dark = CommandLine.arguments.contains("--dark")
+            let view = ConnectFirst(store: model.store, still: true) {}
+                .frame(width: 420, height: 520)
+                .background(dark ? Color(white: 0.12) : Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, dark ? .dark : .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: file))
+            }
+            exit(0)
+        }
         if let file = Self.flag("--welcome") {
             // Draws a welcome card to a picture and quits: --page 0, 1 or 2
             // for the three first-time cards, none for the card shown at launch.

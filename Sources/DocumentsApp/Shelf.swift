@@ -860,15 +860,9 @@ private struct ShelfContents: View {
 
     @ViewBuilder private var list: some View {
         if model.links.isEmpty {
-            ContentUnavailableView {
-                Label("No Documents", systemImage: "doc.text")
-            } description: {
-                Text("Documents you save are kept here. Add a link, or drag one in.")
-            } actions: {
-                Button("Add Document…") {
-                    typed = pasteboardLink() ?? ""
-                    model.adding = true
-                }
+            ConnectFirst(store: model.store) {
+                typed = pasteboardLink() ?? ""
+                model.adding = true
             }
         } else if model.matching.isEmpty {
             ContentUnavailableView.search(text: model.query)

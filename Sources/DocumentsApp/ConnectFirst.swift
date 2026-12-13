@@ -1,0 +1,114 @@
+import DocumentsCore
+import SwiftUI
+
+/// What an empty shelf shows: the apps that can fill it. Connecting one is the
+/// way documents get here, so it comes before adding a link by hand.
+struct ConnectFirst: View {
+    let store: Store
+    /// Drawn to a picture: the list is read at once, not on appearing.
+    var still = false
+    let addByHand: () -> Void
+
+    @StateObject private var model = ConnectorModel()
+
+    private var apps: [Connectors.State] {
+        let all = still ? Connectors.list() : model.states
+        // Claude's own apps first; an app that is not on this Mac is left out.
+        return all.filter { $0.installed || $0.connected }
+    }
+
+    private var anyConnected: Bool { apps.contains { $0.connected } }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 0)
+            if let icon = NSApp?.applicationIconImage {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 72, height: 72)
+                    .accessibilityHidden(true)
+            }
+            VStack(spacing: 6) {
+                Text(anyConnected ? "Connected. Waiting for a document" : "Connect Claude")
+                    .font(.title2.weight(.semibold))
+                Text(anyConnected
+                     ? "The next document Claude makes for you is saved here, under its real name."
+                     : "Connect Documents to Claude, and every document Claude makes for you is saved here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: 320)
+
+            if apps.isEmpty {
+                Text("No app that can connect was found on this Mac: Claude Code, the Claude desktop app, Cursor or Windsurf.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
+                        if index > 0 { Divider().padding(.leading, 12) }
+                        row(app)
+                    }
+                }
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                .frame(maxWidth: 340)
+            }
+
+            if let problem = model.problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: 340)
+            } else if let said = model.said {
+                Label(said, systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 340)
+            }
+
+            Button(action: addByHand) {
+                Text("Add a link by hand…")
+                    .font(.callout)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { if !still { model.reload() } }
+    }
+
+    private func row(_ app: Connectors.State) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(app.name)
+                if app.connected {
+                    Text(app.note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if model.working == app.id {
+                ProgressView().controlSize(.small)
+            } else if app.connected {
+                Label("Connected", systemImage: "checkmark.circle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.callout)
+                    .foregroundStyle(.green)
+            } else {
+                Button("Connect") {
+                    model.set(app.id, on: true, dataPath: store.path.path)
+                }
+                .disabled(model.working != nil)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+}
