@@ -192,3 +192,18 @@ private func tempStore(_ name: String) -> Store {
     #expect(!Links.isClaudeChatAddress("https://claude.ai/"))
     #expect(!Links.isClaudeChatAddress("https://example.com/chat/abc"))
 }
+
+@Test func claudesAppPagesAreKeptOutOfDocumentWindows() {
+    #expect(Links.isClaudeAppPage("https://claude.ai/"))
+    #expect(Links.isClaudeAppPage("https://claude.ai/recents"))
+    #expect(Links.isClaudeAppPage("https://claude.ai/projects/abc"))
+    #expect(!Links.isClaudeAppPage("https://claude.ai/login"))
+    #expect(!Links.isClaudeAppPage("https://claude.ai/artifact/abc"))
+    #expect(!Links.isClaudeAppPage("https://example.com/"))
+}
+
+@Test func pageColoursAreRead() {
+    #expect(ClaudeFooter.color("rgb(255, 255, 255)") != nil)
+    #expect(ClaudeFooter.color("rgba(0, 0, 0, 0)") == nil)
+    #expect(ClaudeFooter.color("transparent") == nil)
+}

@@ -76,6 +76,19 @@ extension Links {
     }
 }
 
+extension Links {
+    /// Whether an address is one of Claude's own app pages that a document
+    /// window has no business showing in place of the document: Claude's
+    /// home, its lists of chats, projects and artifacts, its settings.
+    /// Sign-in pages are not among them: those a window must be able to show.
+    static func isClaudeAppPage(_ url: String) -> Bool {
+        guard let parts = URLComponents(string: url), parts.scheme == "https", parts.host == "claude.ai"
+        else { return false }
+        let first = parts.path.split(separator: "/").first.map(String.init) ?? ""
+        return ["", "recents", "projects", "project", "artifacts", "settings", "customize", "code"].contains(first)
+    }
+}
+
 // MARK: - Claude's own buttons
 
 /// Claude's buttons that the bar presses, found by the names they give to
@@ -128,7 +141,11 @@ enum ClaudeChatButtons {
         let list = names.map { "'\($0)'" }.joined(separator: ", ")
         let source = """
         (() => {
-          if (!location.pathname.startsWith('/artifact/')) return;
+          // Claude draws a document's body, and its footer row of tools, in
+          // a frame of its own inside the page, so this runs in every frame
+          // of a document page.
+          const top = window === window.top;
+          if (top && !location.pathname.startsWith('/artifact/')) return;
           const names = [\(list)];
           const caught = (event) => {
             const b = event.target.closest && event.target.closest('button, [role="button"], a');
@@ -146,7 +163,7 @@ enum ClaudeChatButtons {
           }
         })();
         """
-        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     }
 }
 
@@ -188,6 +205,112 @@ final class PageMessages: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// Watches the foot of a Claude document: hides Claude's Ask Claude button,
+/// which would take the reader away from the document, and reports where
+/// Claude's own footer row (the insert tools) is and how it looks, so the
+/// window can put its own row beside it.
+///
+/// If Claude renames the row, it is not found and the window's row goes to
+/// the bottom right corner instead. If Claude renames Ask Claude, it is no
+/// longer hidden, but a press on it still opens the chat panel (see
+/// `ClaudeChatButtons`).
+enum ClaudeFooter {
+    static let message = "documentsFooter"
+
+    static var watcher: WKUserScript {
+        let source = """
+        (() => {
+          // Claude draws a document's body, and its footer row of tools, in
+          // a frame of its own inside the page, so this runs in every frame
+          // of a document page.
+          const top = window === window.top;
+          if (top && !location.pathname.startsWith('/artifact/')) return;
+          const nameOf = b => (b.getAttribute('aria-label') || b.textContent || '').trim();
+          let said = '';
+          const look = () => {
+            const report = {top: top, width: innerWidth, height: innerHeight, row: null, frame: null, ask: null};
+            for (const b of document.querySelectorAll('button, [role="button"]')) {
+              if (nameOf(b) !== 'Ask Claude') continue;
+              if (b.closest('[role="toolbar"]')) {
+                // In Claude's row of tools it is made invisible but keeps its
+                // place, which the window's own buttons then take: Claude
+                // keeps its row the same width whatever is in it.
+                b.style.setProperty('visibility', 'hidden', 'important');
+                b.style.setProperty('pointer-events', 'none', 'important');
+                const r = b.getBoundingClientRect();
+                report.ask = {x: r.left, y: r.top, width: r.width, height: r.height};
+              } else {
+                b.style.setProperty('display', 'none', 'important');
+              }
+            }
+            if (top) {
+              // Where the frame holding the document's body sits in the page.
+              let best = null;
+              for (const f of document.querySelectorAll('iframe')) {
+                const r = f.getBoundingClientRect();
+                if (r.width * r.height > 0 && (!best || r.width * r.height > best.width * best.height)) best = r;
+              }
+              if (best) report.frame = {x: best.left, y: best.top, width: best.width, height: best.height};
+            }
+            const tools = document.querySelector('[role="toolbar"][aria-label="Insert tools"]');
+            if (tools && tools.getClientRects().length > 0) {
+              let row = tools;
+              for (let e = tools, i = 0; e && i < 4; e = e.parentElement, i++) {
+                const c = getComputedStyle(e).backgroundColor;
+                if (c && c !== 'transparent' && !c.endsWith(', 0)')) { row = e; break; }
+              }
+              const r = row.getBoundingClientRect(), style = getComputedStyle(row);
+              report.row = {x: r.left, y: r.top, width: r.width, height: r.height,
+                            background: style.backgroundColor,
+                            radius: parseFloat(style.borderTopLeftRadius) || 0};
+            }
+            const text = JSON.stringify(report);
+            if (text === said) return;
+            said = text;
+            window.webkit.messageHandlers.\(message).postMessage(text);
+          };
+          let waiting = false;
+          const soon = () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; look(); }); } };
+          new MutationObserver(soon).observe(document, {childList: true, subtree: true, attributes: true,
+                                                       attributeFilter: ['style', 'class', 'hidden']});
+          addEventListener('resize', soon);
+          addEventListener('scroll', soon, true);
+          setInterval(look, 1500);
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+    }
+
+    struct Report: Decodable {
+        struct Row: Decodable {
+            var x, y, width, height: Double
+            var background: String
+            var radius: Double
+        }
+        struct Frame: Decodable {
+            var x, y, width, height: Double
+        }
+        /// Where Claude's Ask Claude button was in its row, now invisible.
+        var ask: Frame?
+        var top: Bool
+        var width, height: Double
+        var row: Row?
+        /// In the page itself: where the frame holding the document sits.
+        var frame: Frame?
+    }
+
+    /// A CSS colour as the page reports it, `rgb(…)` or `rgba(…)`.
+    static func color(_ css: String) -> NSColor? {
+        guard let open = css.firstIndex(of: "("), let close = css.lastIndex(of: ")") else { return nil }
+        let parts = css[css.index(after: open)..<close].split(separator: ",")
+            .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count >= 3 else { return nil }
+        let alpha = parts.count >= 4 ? parts[3] : 1
+        guard alpha > 0.5 else { return nil }
+        return NSColor(srgbRed: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255, alpha: alpha)
+    }
+}
+
 // MARK: - A view that tells its owner when it changes size
 
 /// A plain view that hands its own layout to its owner. The document's page
@@ -214,6 +337,14 @@ final class DocumentBarModel: ObservableObject {
     /// When the document was last opened or saved on the shelf: nil when it
     /// is not on the shelf.
     @Published var touched: Date?
+    /// The height, corner and colour of Claude's own footer row, matched so
+    /// the two look like one.
+    @Published var height: CGFloat = 36
+    @Published var radius: CGFloat = 12
+    @Published var background: NSColor?
+    /// The row continues Claude's own: no edge of its own on the left, where
+    /// it lies over the end of Claude's row.
+    @Published var joined = false
 
     var edit: () -> Void = {}
     var comment: () -> Void = {}
@@ -222,21 +353,31 @@ final class DocumentBarModel: ObservableObject {
     var showLatest: () -> Void = {}
 }
 
+/// Edit, Share, Copy link and Show latest, in one small row that sits in
+/// the document's own footer, beside Claude's row of insert tools, where
+/// Claude's Ask Claude button was.
 struct DocumentBar: View {
     @ObservedObject var model: DocumentBarModel
     @Environment(\.colorScheme) private var scheme
 
+    /// Claude's Comment button is pressed for the reader by the same means as
+    /// Share, and was in this row until it was left out at the reader's wish.
+    /// Turning this on puts it back.
+    static let showsComment = false
+
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             BarButton(title: "Edit", symbol: "pencil", on: model.editing,
                       help: model.editing ? "Close the chat with Claude" : "Change this document by asking Claude",
                       action: model.edit)
-            BarButton(title: model.commenting ? "Done commenting" : "Comment", symbol: "text.bubble",
-                      on: model.commenting,
-                      help: model.commenting ? "Stop commenting"
-                          : model.canComment ? "Comment on this document" : "Claude offers no comments on this document",
-                      action: model.comment)
-                .disabled(!model.canComment && !model.commenting)
+            if Self.showsComment {
+                BarButton(title: model.commenting ? "Done commenting" : "Comment", symbol: "text.bubble",
+                          on: model.commenting,
+                          help: model.commenting ? "Stop commenting"
+                              : model.canComment ? "Comment on this document" : "Claude offers no comments on this document",
+                          action: model.comment)
+                    .disabled(!model.canComment && !model.commenting)
+            }
             BarButton(title: "Share", symbol: "square.and.arrow.up",
                       help: model.canShare ? "Choose who can see this document" : "Claude offers no sharing here",
                       action: model.share)
@@ -245,34 +386,46 @@ struct DocumentBar: View {
                       symbol: model.copied ? "checkmark" : "link",
                       help: "Copy this document's link",
                       action: model.copyLink)
-            if model.editing {
-                BarButton(title: "Show latest", symbol: "arrow.clockwise",
-                          help: "Load the document again, to see what Claude has changed",
-                          action: model.showLatest)
-            }
-            Spacer(minLength: 8)
+            BarButton(title: "Show latest", symbol: "arrow.clockwise",
+                      help: "Load the document again, to see what Claude has changed",
+                      action: model.showLatest)
             if let touched = model.touched {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    HStack(spacing: 3) {
-                        Image(systemName: "clock")
-                        Text(ShelfModel.ago(touched, now: context.date))
-                    }
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Skin.muted(scheme))
-                    .lineLimit(1)
-                    .help("Last opened or saved on your shelf")
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Last touched " + ShelfModel.ago(touched, now: context.date))
+                    Text(ShelfModel.ago(touched, now: context.date))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Skin.muted(scheme))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.leading, 6)
+                        .padding(.trailing, 4)
+                        .help("Last opened or saved on your shelf")
+                        .accessibilityLabel("Last touched " + ShelfModel.ago(touched, now: context.date))
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Skin.page(scheme))
-        .overlay(alignment: .top) {
-            Rectangle().fill(Skin.border(scheme)).frame(height: 1)
+        .padding(.horizontal, 4)
+        .frame(height: model.height)
+        .background(fill, in: shape)
+        .overlay { shape.stroke(Skin.border(scheme), lineWidth: 1) }
+        .overlay(alignment: .leading) {
+            // Joined to Claude's row: its left edge is not drawn.
+            if model.joined { Rectangle().fill(fill).frame(width: 1.5).padding(.vertical, 0.5) }
         }
+        .shadow(color: .black.opacity(model.joined ? 0 : scheme == .dark ? 0.35 : 0.10), radius: 6, y: 2)
+        // Room for the shadow.
+        .padding(8)
+        .fixedSize()
     }
+
+    private var shape: UnevenRoundedRectangle {
+        let left = model.joined ? 0 : model.radius
+        return UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left,
+                                      bottomTrailingRadius: model.radius, topTrailingRadius: model.radius,
+                                      style: .continuous)
+    }
+
+    /// Claude's own footer colour when it has one, so the two read as one row.
+    private var fill: Color { model.background.map(Color.init(nsColor:)) ?? Skin.surface(scheme) }
 }
 
 private struct BarButton: View {

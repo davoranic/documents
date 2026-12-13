@@ -8,6 +8,7 @@
 //  of the one app, so there is no socket and no helper process.
 
 import AppKit
+import Combine
 import SwiftUI
 import WebKit
 import DocumentsCore
@@ -175,7 +176,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private let address: URL
     private let store: Store
     private let web: WKWebView
-    /// The window's whole content: the split above, the bar along the foot.
+    /// The window's whole content: the document and, while editing, the chat.
     private let root = LaidOutView()
     /// The document on the left and, while editing, Claude's chat on the right.
     private let split = NSSplitView()
@@ -183,7 +184,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     /// taller than it to keep Claude's bar out of sight.
     private let page = LaidOutView()
     private let barModel = DocumentBarModel()
+    /// Edit, Share, Copy link and Show latest, floating in the document's
+    /// footer beside Claude's own row of tools.
     private let bar: NSHostingView<DocumentBar>
+    /// Where Claude's own footer row is, as the page last reported it.
+    private var footer: ClaudeFooter.Report?
+    /// Claude's footer row as reported from inside the frame that holds the
+    /// document's body, and which frame that was.
+    private var frameFooter: (row: ClaudeFooter.Report.Row, ask: ClaudeFooter.Report.Frame?, from: String)?
+    private var barWatcher: AnyCancellable?
+    private var pictureTaken = false
     /// Claude's chat for this document, made the first time Edit is pressed
     /// and kept until the window closes.
     private var chat: ChatPanel?
@@ -260,6 +270,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         // itself here unless it is told to.
         page.clipsToBounds = true
         page.addSubview(web)
+        page.addSubview(bar)
+        // The row's width follows what it shows ("Copied", the time), so it
+        // is placed again whenever that changes.
+        barWatcher = barModel.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.placeBar() }
+        }
         page.onLayout = { [weak self] in self?.layOutPage() }
 
         split.isVertical = true
@@ -267,7 +283,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         split.delegate = self
         split.addSubview(page)
         root.addSubview(split)
-        root.addSubview(bar)
         root.onLayout = { [weak self] in self?.layOutRoot() }
         window.contentView = root
         setUpBar()
@@ -303,6 +318,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         web.configuration.userContentController.add(catcher, name: ClaudeChatButtons.message)
         web.configuration.userContentController.addUserScript(ClaudeChatButtons.catcher)
+        let footerWatcher = PageMessages { [weak self] message in
+            guard let text = message.body as? String else { return }
+            self?.footerReported(text, from: message.frameInfo)
+        }
+        web.configuration.userContentController.add(footerWatcher, name: ClaudeFooter.message)
+        web.configuration.userContentController.addUserScript(ClaudeFooter.watcher)
         addressWatcher = web.observe(\.url, options: [.new]) { [weak self] web, _ in
             Task { @MainActor in self?.addressChanged(web.url) }
         }
@@ -426,15 +447,117 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         layOutPage()
     }
 
-    /// The bar along the foot, shown only on a Claude document, and the split
-    /// above it taking the rest.
     private func layOutRoot() {
-        let bounds = root.bounds
-        let barShown = onDocument
-        bar.isHidden = !barShown
-        let barHeight = barShown ? EditLayout.barHeight : 0
-        bar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: EditLayout.barHeight)
-        split.frame = NSRect(x: 0, y: barHeight, width: bounds.width, height: max(0, bounds.height - barHeight))
+        split.frame = root.bounds
+    }
+
+    /// Puts the window's row in the document's footer: just right of
+    /// Claude's own row of tools, on the same line, where Claude's Ask
+    /// Claude button was. With no room there it sits just above Claude's
+    /// row; on a page with no such row, in the bottom right corner.
+    private func placeBar() {
+        bar.isHidden = !onDocument
+        guard onDocument else { return }
+        let size = bar.fittingSize
+        let scale = web.magnification
+        let pageHeight = web.frame.height
+        // The row's own 8 points of margin are part of its size.
+        var x = page.bounds.width - size.width - 8
+        var y: CGFloat = 4
+        var joined = false
+        if let (row, ask) = footerRow() {
+            let left = CGFloat(row.x) * scale, top = CGFloat(row.y) * scale
+            let width = CGFloat(row.width) * scale, height = CGFloat(row.height) * scale
+            let middle = pageHeight - top - height / 2
+            // Over the place Ask Claude had, continuing Claude's row; else
+            // just after Claude's row; else above it.
+            // The row keeps 8 points of margin for its shadow, and its
+            // buttons start 4 points inside its edge.
+            let start = ask.map { CGFloat($0.x) * scale - 4 - 8 } ?? (left + width - 2)
+            if start + size.width <= page.bounds.width {
+                x = start
+                y = middle - size.height / 2
+                joined = ask != nil
+            } else {
+                x = (page.bounds.width - size.width) / 2
+                y = pageHeight - top + 2
+            }
+        }
+        if barModel.joined != joined { barModel.joined = joined }
+        bar.frame = NSRect(x: max(0, x), y: max(0, y), width: size.width, height: size.height)
+    }
+
+    /// Claude's footer row, and where its Ask Claude button was, in the
+    /// page's own terms: found in the page itself, or in the frame holding
+    /// the document and moved by where that sits.
+    private func footerRow() -> (row: ClaudeFooter.Report.Row, ask: ClaudeFooter.Report.Frame?)? {
+        if let row = footer?.row { return (row, footer?.ask) }
+        guard var row = frameFooter?.row else { return nil }
+        var ask = frameFooter?.ask
+        if let frame = footer?.frame {
+            row.x += frame.x
+            row.y += frame.y
+            ask?.x += frame.x
+            ask?.y += frame.y
+        }
+        return (row, ask)
+    }
+
+    fileprivate func footerReported(_ text: String, from frame: WKFrameInfo) {
+        guard let report = try? JSONDecoder().decode(ClaudeFooter.Report.self, from: Data(text.utf8)) else { return }
+        if frame.isMainFrame {
+            footer = report
+        } else {
+            let source = frame.request.url?.absoluteString ?? ""
+            if let row = report.row {
+                frameFooter = (row, report.ask, source)
+            } else if frameFooter?.from == source {
+                frameFooter = nil
+            }
+        }
+        if let (row, _) = footerRow() {
+            barModel.height = CGFloat(row.height)
+            barModel.radius = CGFloat(row.radius)
+            barModel.background = ClaudeFooter.color(row.background)
+        } else {
+            barModel.height = 36
+            barModel.radius = 12
+            barModel.background = nil
+        }
+        placeBar()
+        if ProcessInfo.processInfo.environment["DOCUMENTS_TRACE"] != nil {
+            FileHandle.standardError.write(Data("footer \(text) bar=\(bar.frame)\n".utf8))
+        }
+        takePictureForChecking()
+    }
+
+    /// `DOCUMENTS_PICTURE=<file.png>` saves a picture of the document's side
+    /// of the window a few seconds after its footer is first found, for
+    /// checking the footer by eye without taking over the screen.
+    private func takePictureForChecking() {
+        guard !pictureTaken, let file = ProcessInfo.processInfo.environment["DOCUMENTS_PICTURE"] else { return }
+        pictureTaken = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, let shot = try? await self.web.takeSnapshot(configuration: nil) else { return }
+            let size = self.page.bounds.size
+            let scale = self.window?.backingScaleFactor ?? 2
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale),
+                                             pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
+                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            else { return }
+            rep.size = size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            shot.draw(in: self.web.frame)
+            let renderer = ImageRenderer(content: DocumentBar(model: self.barModel)
+                .environment(\.colorScheme, self.bar.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light))
+            renderer.scale = scale
+            renderer.nsImage?.draw(in: self.bar.frame)
+            NSGraphicsContext.restoreGraphicsState()
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+        }
     }
 
     private func layOutPage() {
@@ -449,6 +572,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         // hang the page below the window and cut off its foot instead, leaving
         // the bar exactly where it was.
         web.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height + shift)
+        placeBar()
         // `DOCUMENTS_TRACE=1` prints each decision, for checking this by hand.
         if ProcessInfo.processInfo.environment["DOCUMENTS_TRACE"] != nil {
             let said = "page \(web.url?.absoluteString ?? "-") title=\(web.title ?? "-") "
@@ -491,6 +615,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         guard webView === web else { return }
         barModel.canComment = false
         barModel.commenting = false
+        footer = nil
+        frameFooter = nil
         barModel.canShare = false
         let wanted = Links.isDocumentAddress(webView.url?.absoluteString ?? "")
         guard wanted != onDocument else { return }
@@ -535,6 +661,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             if onDocument, Links.isClaudeChatAddress(url.absoluteString) {
                 decisionHandler(.cancel)
                 openChat()
+            } else if onDocument, Links.isClaudeAppPage(url.absoluteString) {
+                // Nor does it leave the document for Claude's own app.
+                decisionHandler(.cancel)
             } else {
                 decisionHandler(.allow)
             }
@@ -559,11 +688,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     /// buttons are not always seen as navigations. Where the address ends up
     /// is watched as well.
     private func addressChanged(_ url: URL?) {
-        guard let text = url?.absoluteString, Links.isClaudeChatAddress(text),
-              Links.isDocumentAddress(link) else { return }
+        guard let text = url?.absoluteString, Links.isDocumentAddress(link) else { return }
+        let toChat = Links.isClaudeChatAddress(text)
+        guard toChat || Links.isClaudeAppPage(text) else { return }
         web.stopLoading()
         if web.canGoBack { web.goBack() } else { web.load(URLRequest(url: address)) }
-        openChat()
+        if toChat { openChat() }
     }
 
     fileprivate func chatAddressChanged(_ url: URL?) {
@@ -645,6 +775,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         addressWatcher?.invalidate()
         chatAddressWatcher?.invalidate()
         web.configuration.userContentController.removeScriptMessageHandler(forName: ClaudeChatButtons.message)
+        web.configuration.userContentController.removeScriptMessageHandler(forName: ClaudeFooter.message)
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil

@@ -48,17 +48,20 @@ it — its title, your account, Start chat, Share — is kept out of view. That
 happens only on the document itself, never on a sign-in page or anywhere a link
 leads. ⌘⇧B, and Settings, turn it off.
 
-A Claude document has a slim bar along its foot instead: Edit, Comment, Share,
-Copy link, and when it was last opened or saved on the shelf. Edit opens
-Claude's chat for the document in a panel on the right of the same window, with
-the document still in view on the left; the divider moves, the panel closes
-with its ✕ or with Edit again, and closing it loads the document again so the
-version Claude has just made is the one in view. While the panel is open, Show
-latest does the same without closing it. Comment and Share press Claude's own
-buttons, and are greyed out on documents where Claude does not offer them.
-Links followed out of the chat open in a document window of their own. Claude's own Ask Claude and Chat with Claude buttons on the
-document open the same panel, instead of taking the window away from the
-document.
+A Claude document gets four buttons of its own in its footer: Edit, Share,
+Copy link and Show latest, with when it was last opened or saved on the shelf.
+On a Claude Docs document they continue Claude's own row of tools at the foot
+of the page, in the place of Claude's Ask Claude button, which is hidden; on
+other documents they sit in the bottom right corner. Edit opens Claude's chat
+for the document in a panel on the right of the same window, with the document
+still in view on the left; the divider moves, and the panel closes with its ✕
+or with Edit again, loading the document again so the version Claude has just
+made is the one in view. Show latest does that at any time. Share presses
+Claude's own Share button, and is greyed out where Claude does not offer it.
+Links followed out of the chat open in a document window of their own, and
+nothing in the document's side of the window can leave the document for
+Claude's chat or app pages: Claude's own Ask Claude and Chat with Claude open
+the panel instead.
 
 Search narrows the list. Removing is undone with ⌘Z. ⌘N adds a link, ⌘O opens
 what is selected.
