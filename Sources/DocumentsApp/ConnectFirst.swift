@@ -17,12 +17,25 @@ struct ConnectFirst: View {
         return all.filter { $0.installed || $0.connected }
     }
 
+    /// The app's own icon, read from the bundle so that it is never the
+    /// generic picture; a bare build run from the repo reads the repo's file.
+    static let appIcon: NSImage? = {
+        let places = [
+            Bundle.main.url(forResource: "icon", withExtension: "icns"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/icon.icns"),
+        ]
+        for case let place? in places {
+            if let image = NSImage(contentsOf: place) { return image }
+        }
+        return NSApp?.applicationIconImage
+    }()
+
     private var anyConnected: Bool { apps.contains { $0.connected } }
 
     var body: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 0)
-            if let icon = NSApp?.applicationIconImage {
+            if let icon = Self.appIcon {
                 Image(nsImage: icon)
                     .resizable()
                     .frame(width: 72, height: 72)
