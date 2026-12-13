@@ -26,7 +26,10 @@ enum WelcomePage: Int, CaseIterable, Identifiable {
     }
 
     static let appName = "Documents"
-    static let tagline = "Every document Claude makes for you, kept on one shelf and sorted by project."
+    /// The one line that says what the app is; the landing page leads with
+    /// the same words.
+    static let tagline = "Your Claude documents, in their own app."
+    static let taglineDetail = "Every document Claude makes for you, kept on one shelf and sorted by project."
     static let copyright = "© 2026 Davor Anic"
 
     static let featuresTitle = "How it works"
@@ -259,11 +262,17 @@ private struct WelcomeCard: View {
                     .foregroundStyle(Skin.text(scheme))
                     .cascade(2)
                 Text(WelcomePage.tagline)
-                    .font(.system(size: 17))
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Skin.text(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .cascade(3)
+                Text(WelcomePage.taglineDetail)
+                    .font(.system(size: 15))
                     .lineSpacing(3)
                     .foregroundStyle(Skin.muted(scheme))
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
+                    .padding(.top, 6)
                     .cascade(3)
             }
         }
