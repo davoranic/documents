@@ -7,11 +7,12 @@
 //  pictures. It is shown with the page's own scripts switched off, so what
 //  comes back is a faithful frozen picture, not a working page.
 //
-//  Copies live in a folder beside the shelf file ("Offline copies"), one
-//  folder per document, named from its address. The folder and every file
-//  in it are for the owner only, and the folder is kept out of backups: a
-//  copy may hold private content and can always be fetched again. Copies are
-//  never put in the repository or in iCloud.
+//  Copies live in the app's own Application Support folder, under
+//  "Offline copies", in a folder for each shelf file and within it one per
+//  document, all named by digests. Never beside the shelf file: that can sit
+//  in a project folder, and copies must not end up in a repository or in
+//  iCloud. Everything is for the owner only, and kept out of backups: a copy
+//  may hold private content and can always be fetched again.
 
 import Foundation
 import CryptoKit
@@ -62,10 +63,19 @@ public struct OfflineCopies {
         self.folder = folder
     }
 
-    /// The copies that belong with a shelf file.
-    public init(beside store: Store) {
-        self.folder = store.path.deletingLastPathComponent()
-            .appendingPathComponent(Self.folderName, isDirectory: true)
+    /// The copies that belong with a shelf file. Each shelf file has its own,
+    /// so a test run with a shelf of its own never touches the real copies.
+    public init(for store: Store, library: URL = OfflineCopies.library) {
+        let shelf = SHA256.hash(data: Data(store.path.standardizedFileURL.path.utf8))
+        self.folder = library.appendingPathComponent(Self.folderName, isDirectory: true)
+            .appendingPathComponent("shelf-" + shelf.prefix(8).map { String(format: "%02x", $0) }.joined(),
+                                    isDirectory: true)
+    }
+
+    /// The app's own Application Support folder.
+    public static var library: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Documents Shelf", isDirectory: true)
     }
 
     // MARK: - Where a copy is
@@ -206,10 +216,13 @@ public struct OfflineCopies {
                                                 attributes: [.posixPermissions: 0o700])
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         if url == folder {
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var marked = url
-            try? marked.setResourceValues(values)
+            // The folder above this shelf's copies too: no copy is backed up.
+            for var marked in [url, url.deletingLastPathComponent()] {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: marked.path)
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try? marked.setResourceValues(values)
+            }
         }
     }
 

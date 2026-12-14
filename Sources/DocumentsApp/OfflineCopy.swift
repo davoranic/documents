@@ -90,7 +90,7 @@ final class OfflineKeeper {
 
     init(link: String, store: Store, web: WKWebView, host: NSView, bar: DocumentBarModel) {
         self.link = link
-        self.copies = OfflineCopies(beside: store)
+        self.copies = OfflineCopies(for: store)
         self.web = web
         self.host = host
         self.bar = bar

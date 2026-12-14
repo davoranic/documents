@@ -89,7 +89,7 @@ private struct GeneralSettings: View {
         .formStyle(.grouped)
         .onChange(of: hidesSiteNavigation) { browser.siteNavigationSettingChanged() }
         .onChange(of: keepsOfflineCopies) { _, on in
-            if !on { OfflineCopies(beside: store).removeAll() }
+            if !on { OfflineCopies(for: store).removeAll() }
         }
     }
 }

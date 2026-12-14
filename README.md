@@ -141,8 +141,9 @@ link and how a page title becomes a document's name.
 
 ## Offline copies
 
-Each document opened in a window is kept as a read-only copy, in an `Offline
-copies` folder beside the shelf file, so it can be read with no connection. A
+Each document opened in a window is kept as a read-only copy, in `Offline
+copies` in the app's Application Support folder (one folder per shelf file,
+never beside the shelf file itself), so it can be read with no connection. A
 copy is a web archive of the frame that holds the document on Claude's page,
 without its scripts, and is shown with scripts off: a faithful picture of the
 document as last seen, not a working page. The document's version is part of

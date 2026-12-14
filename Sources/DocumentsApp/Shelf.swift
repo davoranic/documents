@@ -450,7 +450,7 @@ final class ShelfModel: ObservableObject {
             if fresh != links {
                 links = fresh
                 // A document's offline copy goes when its link does.
-                OfflineCopies(beside: store).keepOnly(fresh.map(\.url))
+                OfflineCopies(for: store).keepOnly(fresh.map(\.url))
             }
             let filed = filing.read()
             if filed != book { book = filed }

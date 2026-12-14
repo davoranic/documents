@@ -113,9 +113,16 @@ private let docC = "https://claude.ai/artifact/CCCCCCCCCCCCCCCCCCCCCC"
     #expect(copies.drawings(of: docA).isEmpty)
 }
 
-@Test func copiesLiveBesideTheShelfFile() {
-    let store = Store(path: URL(fileURLWithPath: "/tmp/somewhere/links.json"))
-    #expect(OfflineCopies(beside: store).folder.path == "/tmp/somewhere/Offline copies")
+@Test func copiesLiveInTheLibraryNeverBesideTheShelfFile() {
+    let library = URL(fileURLWithPath: "/tmp/library")
+    let real = OfflineCopies(for: Store(path: URL(fileURLWithPath: "/tmp/project/links.json")), library: library)
+    let test = OfflineCopies(for: Store(path: URL(fileURLWithPath: "/tmp/scratch/links.json")), library: library)
+    #expect(real.folder.path.hasPrefix("/tmp/library/Offline copies/shelf-"))
+    #expect(!real.folder.path.contains("project"))
+    // A test shelf has copies of its own.
+    #expect(real.folder != test.folder)
+    #expect(real.folder == OfflineCopies(for: Store(path: URL(fileURLWithPath: "/tmp/project/./links.json")),
+                                         library: library).folder)
 }
 
 // MARK: - Claude's page
