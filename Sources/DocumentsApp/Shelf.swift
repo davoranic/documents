@@ -886,6 +886,10 @@ private struct ShelfContents: View {
                             menuItems(for: model.selection.contains(link.id) ? model.selection : [link.id])
                         }
                         .frame(maxWidth: .infinity)
+                        // Then the skills and Markdown files in its repo.
+                        if let project = model.current {
+                            RepoShelf(model: model, project: project)
+                        }
                     } else {
                         LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                             ForEach(model.listed) { group in
@@ -2304,6 +2308,7 @@ struct ProjectPicture: View {
                     .padding(.top, 10)
             }
             ProjectBento(model: model, narrow: false) { _ in } menu: { _ in EmptyView() }
+            if let project = model.current { RepoShelf(model: model, project: project, still: true) }
         }
         .background(Skin.page(scheme))
         .padding(.vertical, 4)

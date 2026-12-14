@@ -14,6 +14,7 @@
 //  document windows, then goes back to where it was when the last one closes.
 
 import SwiftUI
+import WebKit
 import AppKit
 import QuartzCore
 import DocumentsCore
@@ -484,6 +485,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? png.write(to: URL(fileURLWithPath: file))
             }
             exit(0)
+        }
+        if let file = Self.flag("--repo-page"), let source = Self.flag("--source") {
+            // Draws a Markdown file as its read-only window shows it, and quits.
+            let web = WKWebView(frame: .init(x: 0, y: 0, width: 760, height: 900))
+            if CommandLine.arguments.contains("--dark") { web.appearance = NSAppearance(named: .darkAqua) }
+            // Drawn in a window kept off the screen: a web view draws only in one.
+            let holder = NSWindow(contentRect: .init(x: -10000, y: -10000, width: 760, height: 900),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            holder.contentView = web
+            holder.orderBack(nil)
+            let text = (try? String(contentsOfFile: source, encoding: .utf8)) ?? ""
+            web.loadHTMLString(MarkdownPage.html(text, title: "page"), baseURL: nil)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                web.takeSnapshot(with: nil) { image, _ in
+                    if let image, let tiff = image.tiffRepresentation,
+                       let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: file))
+                    }
+                    exit(0)
+                }
+            }
+            return
         }
         if let file = Self.flag("--welcome") {
             // Draws a welcome card to a picture and quits: --page 0, 1 or 2
