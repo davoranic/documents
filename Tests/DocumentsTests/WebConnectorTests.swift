@@ -192,6 +192,8 @@ func theWholeWayRoundWithTheRealConnector() async throws {
     #expect(link.title == "Compost guide")
     #expect(Filing(beside: store).read().project(of: link) == "Garden")
     #expect(try await WebConnector.Client(address: here, deviceToken: device).waiting().isEmpty)
+    // Leave nothing behind on the connector.
+    try await WebConnector.Client(address: here, deviceToken: device).forget()
 }
 
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {
