@@ -152,6 +152,7 @@ private struct ConnectorSettings: View {
             }
             Section {
                 RepoFilesToggle()
+                GitHubToggle()
             } header: {
                 Text("More sources")
             }

@@ -25,14 +25,17 @@ public enum RepoFiles {
         public var name: String
         /// A skill's description; a file's first heading.
         public var summary: String
+        /// Where it is read from on GitHub, for a repo there: `owner/name`.
+        public var github: String?
         public var id: String { path }
 
-        public init(kind: Kind, url: URL, path: String, name: String, summary: String = "") {
+        public init(kind: Kind, url: URL, path: String, name: String, summary: String = "", github: String? = nil) {
             self.kind = kind
             self.url = url
             self.path = path
             self.name = name
             self.summary = summary
+            self.github = github
         }
     }
 
@@ -111,6 +114,36 @@ public enum RepoFiles {
             }
         }
         return found
+    }
+
+    /// The same choice made from a list of paths and sizes, as a repo on
+    /// GitHub gives them: which are skills, which are repo files, in order.
+    public static func pick(_ entries: [(path: String, size: Int)]) -> (skills: [String], files: [String], cutOff: Bool) {
+        var skills: [String] = []
+        var top: [String] = []
+        var docs: [String] = []
+        for entry in entries where entry.size <= largest {
+            let parts = entry.path.split(separator: "/").map(String.init)
+            guard let name = parts.last else { continue }
+            if parts.count == 4, parts[0] == ".claude", parts[1] == "skills", name == "SKILL.md", !parts[2].hasPrefix(".") {
+                skills.append(entry.path)
+            } else if parts.count == 3, parts[0] == "skills", name == "SKILL.md", !parts[1].hasPrefix(".") {
+                skills.append(entry.path)
+            } else if parts.count == 1, isMarkdown(name) {
+                top.append(entry.path)
+            } else if parts.first == "docs", parts.count <= 6, isMarkdown(name),
+                      !parts.dropLast().contains(where: { $0.hasPrefix(".") || skipped.contains($0) }) {
+                docs.append(entry.path)
+            }
+        }
+        func byPath(_ a: String, _ b: String) -> Bool { a.localizedStandardCompare(b) == .orderedAscending }
+        let claudeSkills = skills.filter { $0.hasPrefix(".claude/") }.sorted(by: byPath)
+        let plainSkills = skills.filter { !$0.hasPrefix(".claude/") }.sorted(by: byPath)
+        var all = (claudeSkills + plainSkills).map { ($0, true) }
+            + top.sorted(by: topOrder).map { ($0, false) } + docs.sorted(by: byPath).map { ($0, false) }
+        let cutOff = all.count > limit
+        all = Array(all.prefix(limit))
+        return (all.filter(\.1).map(\.0), all.filter { !$0.1 }.map(\.0), cutOff)
     }
 
     /// README first, then CLAUDE.md and AGENTS.md, then the rest by name.

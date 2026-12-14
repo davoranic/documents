@@ -22,8 +22,8 @@ struct RepoFilesToggle: View {
     var body: some View {
         Toggle(isOn: $on) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Repo files")
-                Text("Skills and Markdown files from each project's repo folder on this Mac")
+                Text("Repo folders on this Mac")
+                Text("Skills and Markdown files from each project's repo folder")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -64,48 +64,79 @@ struct RepoShelf: View {
     var still = false
     @Environment(\.colorScheme) private var scheme
     @State private var found: RepoFiles.Found?
-    @State private var missing = false
+    /// Why the repo could not be read, to say so in place of its files.
+    @State private var trouble: String?
     @State private var closed: Set<RepoFiles.File.Kind> = []
+    @State private var askingGitHub = false
 
-    private var repo: URL? { model.book.repo(of: project) }
+    @AppStorage(Defaults.showsRepoFiles) private var folders = false
+    @AppStorage(Defaults.showsGitHub) private var github = false
+    @ObservedObject private var account = GitHubAccount.shared
 
-    @AppStorage(Defaults.showsRepoFiles) private var on = false
+    /// Where the files come from: the folder on this Mac when there is one
+    /// (fresher, and holds work not yet pushed), else the repo on GitHub.
+    private enum Source: Equatable {
+        case folder(URL)
+        case github(String)
+    }
+
+    private var folder: URL? { model.book.repo(of: project) }
+    private var githubRepo: String? { model.book.github[project].flatMap { $0.isEmpty ? nil : $0 } }
+
+    private var source: Source? {
+        if folders, let folder { return .folder(folder) }
+        if github, let githubRepo { return .github(githubRepo) }
+        return nil
+    }
+
+    private var lookKey: String {
+        switch source {
+        case .folder(let url): return "f:" + url.path
+        case .github(let repo): return "g:" + repo + (account.signedIn ? "+" : "")
+        case nil: return ""
+        }
+    }
 
     var body: some View {
-        if on || still { shelf }
+        if folders || github || still { shelf }
     }
 
     private var shelf: some View {
         Group {
-            if repo == nil, !still {
-                // Not tied to a repo yet: one quiet way to do it.
-                HStack {
-                    Button { chooseRepo() } label: {
-                        Label("Link this project's repo folder…", systemImage: "folder.badge.plus")
-                            .font(.callout)
+            if source == nil, !still {
+                // Not tied to a repo yet: a quiet way to do it.
+                HStack(spacing: 16) {
+                    if folders {
+                        linkButton("Link this project's repo folder…", symbol: "folder.badge.plus",
+                                   help: "Show the skills and Markdown files from the folder its repo is cloned into") { chooseFolder() }
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Skin.accent(scheme))
-                    .help("Show the project's skills and Markdown files from the folder its repo is cloned into")
+                    if github {
+                        linkButton("Link a GitHub repo…", symbol: "link.badge.plus",
+                                   help: "Show the skills and Markdown files from its repo on GitHub") { askingGitHub = true }
+                    }
                     Spacer()
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 14)
             }
-            if let repo {
-                if missing {
-                    Label("The repo folder is not at \(repo.path)", systemImage: "exclamationmark.triangle")
+            if let source {
+                if let trouble {
+                    Label(trouble, systemImage: "exclamationmark.triangle")
                         .font(.callout)
                         .foregroundStyle(Skin.muted(scheme))
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 20)
                         .padding(.bottom, 14)
-                } else if let found = found ?? (still ? RepoFiles.scan(repo) : nil),
+                } else if let found = found ?? (still ? stillScan(source) : nil),
                           !found.skills.isEmpty || !found.files.isEmpty {
+                    let from = { if case .github = source { return "from GitHub" } else { return "from the repo" } }()
                     VStack(spacing: 12) {
-                        if !found.skills.isEmpty { card("Skills", symbol: "wand.and.stars", kind: .skill, files: found.skills) }
+                        if !found.skills.isEmpty {
+                            card("Skills", symbol: "wand.and.stars", kind: .skill, files: found.skills, from: from)
+                        }
                         if !found.files.isEmpty {
-                            card("Repo files", symbol: "doc.text", kind: .file, files: found.files,
+                            card("Repo files", symbol: "doc.text", kind: .file, files: found.files, from: from,
                                  note: found.cutOff ? "Only the first \(RepoFiles.limit) are listed." : nil)
                         }
                     }
@@ -114,8 +145,14 @@ struct RepoShelf: View {
                 }
                 if !still { HStack(spacing: 12) {
                     Spacer()
-                    Button("Change Repo Folder…") { chooseRepo() }
-                    Button("Unlink") { setRepo(nil) }
+                    if case .github(let repo) = source {
+                        Text(repo)
+                        Button("Change…") { askingGitHub = true }
+                        Button("Unlink") { setGitHub(nil) }
+                    } else {
+                        Button("Change Repo Folder…") { chooseFolder() }
+                        Button("Unlink") { setFolder(nil) }
+                    }
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
@@ -124,33 +161,59 @@ struct RepoShelf: View {
                 .padding(.bottom, 14) }
             }
         }
-        .task(id: repo) { await look() }
+        .task(id: lookKey) { await look() }
         // Read again whenever the app comes forward, so a file added or
         // changed in the repo shows without leaving the project.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await look() }
         }
+        .sheet(isPresented: $askingGitHub) {
+            GitHubRepoSheet(project: project, current: githubRepo) { setGitHub($0) }
+        }
+    }
+
+    private func linkButton(_ title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.callout)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Skin.accent(scheme))
+        .help(help)
+    }
+
+    private func stillScan(_ source: Source) -> RepoFiles.Found? {
+        if case .folder(let url) = source { return RepoFiles.scan(url) }
+        return nil
     }
 
     /// Asks for the folder the project's repo is cloned into.
-    private func chooseRepo() {
+    private func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Link"
         panel.message = "Choose the folder of \(project)'s repo: the one with its README."
-        if let repo { panel.directoryURL = repo }
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        setRepo(folder)
+        if let folder { panel.directoryURL = folder }
+        guard panel.runModal() == .OK, let chosen = panel.url else { return }
+        setFolder(chosen)
     }
 
-    private func setRepo(_ folder: URL?) {
-        let path = folder.map { ($0.path as NSString).abbreviatingWithTildeInPath }
+    private func setFolder(_ chosen: URL?) {
+        let path = chosen.map { ($0.path as NSString).abbreviatingWithTildeInPath }
+        change { $0.repos[project] = path }
+    }
+
+    private func setGitHub(_ repo: String?) {
+        change { $0.github[project] = repo }
+    }
+
+    private func change(_ edit: (inout Filing.Book) -> Void) {
         do {
-            try Filing(beside: model.store).change { $0.repos[project] = path }
+            try Filing(beside: model.store).change(edit)
             found = nil
-            missing = false
+            trouble = nil
             model.reload()
         } catch {
             model.problem = error.localizedDescription
@@ -158,18 +221,31 @@ struct RepoShelf: View {
     }
 
     private func look() async {
-        guard !still, let repo else { return }
-        let (there, scanned) = await Task.detached(priority: .utility) {
-            var folder: ObjCBool = false
-            let there = FileManager.default.fileExists(atPath: repo.path, isDirectory: &folder) && folder.boolValue
-            return (there, there ? RepoFiles.scan(repo) : RepoFiles.Found())
-        }.value
-        missing = !there
-        if scanned != found { found = scanned }
+        guard !still, let source else { return }
+        switch source {
+        case .folder(let url):
+            let (there, scanned) = await Task.detached(priority: .utility) {
+                var isFolder: ObjCBool = false
+                let there = FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
+                return (there, there ? RepoFiles.scan(url) : RepoFiles.Found())
+            }.value
+            trouble = there ? nil : "The repo folder is not at \(url.path)"
+            if scanned != found { found = scanned }
+        case .github(let repo):
+            do {
+                let scanned = try await account.client.scan(repo)
+                trouble = nil
+                if scanned != found { found = scanned }
+            } catch {
+                // Keep what was shown when GitHub cannot be reached for a
+                // moment; say why only when there is nothing to show.
+                if found == nil { trouble = error.localizedDescription }
+            }
+        }
     }
 
     private func card(_ title: String, symbol: String, kind: RepoFiles.File.Kind, files: [RepoFiles.File],
-                      note: String? = nil) -> some View {
+                      from: String, note: String? = nil) -> some View {
         let showing = !closed.contains(kind)
         return VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -188,7 +264,7 @@ struct RepoShelf: View {
                     Text("\(files.count)")
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                         .foregroundStyle(Skin.muted(scheme))
-                    Text("from the repo")
+                    Text(from)
                         .font(.system(size: 11.5))
                         .foregroundStyle(Skin.muted(scheme))
                     Spacer(minLength: 4)
@@ -258,16 +334,20 @@ private struct RepoRow: View {
         .background(hovering ? Skin.sunk(scheme) : Color.clear, in: .rect(cornerRadius: 9, style: .continuous))
         .contentShape(.rect)
         .onHover { hovering = $0 }
-        .onTapGesture { RepoFileWindow.show(file.url, path: file.path) }
+        .onTapGesture { RepoFileWindow.show(file) }
         .contextMenu {
-            Button("Open") { RepoFileWindow.show(file.url, path: file.path) }
-            Button("Open in Editor") { RepoFileWindow.openInEditor(file.url) }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+            Button("Open") { RepoFileWindow.show(file) }
+            if file.github != nil {
+                Button("Open on GitHub") { NSWorkspace.shared.open(file.url) }
+            } else {
+                Button("Open in Editor") { RepoFileWindow.openInEditor(file.url) }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+            }
         }
-        .help(file.path)
+        .help(file.github.map { "\($0): \(file.path)" } ?? file.path)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: "Open") { RepoFileWindow.show(file.url, path: file.path) }
+        .accessibilityAction(named: "Open") { RepoFileWindow.show(file) }
     }
 }
 
@@ -277,14 +357,15 @@ private struct RepoRow: View {
 final class RepoFileWindow: NSWindowController, NSWindowDelegate, WKNavigationDelegate {
     private static var open: [URL: RepoFileWindow] = [:]
 
-    static func show(_ file: URL, path: String) {
+    static func show(_ entry: RepoFiles.File) {
+        let file = entry.url
         if let shown = open[file] {
             shown.showWindow(nil)
             shown.window?.makeKeyAndOrderFront(nil)
             shown.reload()
             return
         }
-        let made = RepoFileWindow(file: file, path: path)
+        let made = RepoFileWindow(file: file, path: entry.path, github: entry.github)
         open[file] = made
         made.showWindow(nil)
         made.window?.makeKeyAndOrderFront(nil)
@@ -296,11 +377,17 @@ final class RepoFileWindow: NSWindowController, NSWindowDelegate, WKNavigationDe
     }
 
     private let file: URL
+    private let path: String
+    /// The repo on GitHub it is read from, or nil for a file on this Mac.
+    private let github: String?
     private let web: WKWebView
     private var shownText: String?
+    private var reading: Task<Void, Never>?
 
-    private init(file: URL, path: String) {
+    private init(file: URL, path: String, github: String?) {
         self.file = file
+        self.path = path
+        self.github = github
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
@@ -308,7 +395,7 @@ final class RepoFileWindow: NSWindowController, NSWindowDelegate, WKNavigationDe
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 820, height: 760),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = file.lastPathComponent
-        window.subtitle = path
+        window.subtitle = github.map { "\($0) · \(path)" } ?? path
         window.contentView = web
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("RepoFile")
@@ -327,7 +414,26 @@ final class RepoFileWindow: NSWindowController, NSWindowDelegate, WKNavigationDe
     required init?(coder: NSCoder) { nil }
 
     func reload() {
-        let text = RepoFiles.read(file) ?? "_This file is no longer there, or cannot be read._"
+        if let github {
+            reading?.cancel()
+            reading = Task { [path] in
+                let text: String
+                do {
+                    text = try await GitHubAccount.shared.client.read(github, path)
+                } catch {
+                    // Keep the page shown when GitHub cannot be reached.
+                    guard shownText == nil else { return }
+                    text = "_\(error.localizedDescription)_"
+                }
+                guard !Task.isCancelled else { return }
+                show(text)
+            }
+            return
+        }
+        show(RepoFiles.read(file) ?? "_This file is no longer there, or cannot be read._")
+    }
+
+    private func show(_ text: String) {
         guard text != shownText else { return }
         shownText = text
         web.loadHTMLString(MarkdownPage.html(text, title: file.lastPathComponent), baseURL: nil)
@@ -336,6 +442,7 @@ final class RepoFileWindow: NSWindowController, NSWindowDelegate, WKNavigationDe
     func windowDidBecomeKey(_ notification: Notification) { reload() }
 
     func windowWillClose(_ notification: Notification) {
+        reading?.cancel()
         Self.open[file] = nil
     }
 
@@ -352,15 +459,18 @@ final class RepoFileWindow: NSWindowController, NSWindowDelegate, WKNavigationDe
     }
 
     @objc fileprivate func edit() { Self.openInEditor(file) }
+    @objc fileprivate func onGitHub() { NSWorkspace.shared.open(file) }
+    fileprivate var fromGitHub: Bool { github != nil }
     @objc fileprivate func reveal() { NSWorkspace.shared.activateFileViewerSelecting([file]) }
 }
 
 extension RepoFileWindow: NSToolbarDelegate {
     private static let editItem = NSToolbarItem.Identifier("edit")
     private static let revealItem = NSToolbarItem.Identifier("reveal")
+    private static let githubItem = NSToolbarItem.Identifier("github")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, Self.revealItem, Self.editItem]
+        fromGitHub ? [.flexibleSpace, Self.githubItem] : [.flexibleSpace, Self.revealItem, Self.editItem]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -372,7 +482,12 @@ extension RepoFileWindow: NSToolbarDelegate {
         let item = NSToolbarItem(itemIdentifier: id)
         item.isBordered = true
         item.target = self
-        if id == Self.editItem {
+        if id == Self.githubItem {
+            item.label = "Open on GitHub"
+            item.toolTip = "Open the file on github.com"
+            item.image = NSImage(systemSymbolName: "safari", accessibilityDescription: "Open on GitHub")
+            item.action = #selector(onGitHub)
+        } else if id == Self.editItem {
             item.label = "Open in Editor"
             item.toolTip = "Open in the app the Mac edits Markdown with"
             item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "Open in Editor")
@@ -384,5 +499,46 @@ extension RepoFileWindow: NSToolbarDelegate {
             item.action = #selector(reveal)
         }
         return item
+    }
+}
+
+/// Asks for a project's repo on GitHub, as its address or `owner/name`.
+struct GitHubRepoSheet: View {
+    let project: String
+    let current: String?
+    let chosen: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var typed = ""
+
+    private var repo: String? { GitHubRepos.repoName(from: typed) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Link \(project) to a GitHub repo")
+                .font(.headline)
+            Text("Paste the repo's address from github.com, or type owner/name.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            TextField("https://github.com/owner/name", text: $typed)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Link", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(repo == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { typed = current ?? "" }
+    }
+
+    private func save() {
+        guard let repo else { return }
+        chosen(repo)
+        dismiss()
     }
 }

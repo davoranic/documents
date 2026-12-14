@@ -137,6 +137,9 @@ public struct Filing {
         /// for the home folder). The project's card takes its app icon from
         /// there, and says so when the folder is gone.
         public var repos: [String: String] = [:]
+        /// A project, and its repo on GitHub as `owner/name`: where its skills
+        /// and Markdown files are read from when there is no folder on this Mac.
+        public var github: [String: String] = [:]
         /// The types of document, in the order they are tried.
         public var kinds: [Kind] = Filing.usualKinds
         /// The order the types are shown in. A type not named comes after.
@@ -187,6 +190,7 @@ public struct Filing {
             rules = try box.decodeIfPresent([Rule].self, forKey: .rules) ?? []
             filed = try box.decodeIfPresent([String: String].self, forKey: .filed) ?? [:]
             repos = try box.decodeIfPresent([String: String].self, forKey: .repos) ?? [:]
+            github = (try? box.decodeIfPresent([String: String].self, forKey: .github)) ?? [:]
             kinds = try box.decodeIfPresent([Kind].self, forKey: .kinds) ?? Filing.usualKinds
             kindOrder = try box.decodeIfPresent([String].self, forKey: .kindOrder) ?? Filing.usualKindOrder
             kind = try box.decodeIfPresent([String: String].self, forKey: .kind) ?? [:]
