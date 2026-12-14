@@ -137,6 +137,9 @@ public struct Filing {
         /// for the home folder). The project's card takes its app icon from
         /// there, and says so when the folder is gone.
         public var repos: [String: String] = [:]
+        /// A project, and its repo on GitHub as `owner/name`: where its skills
+        /// and Markdown files are read from when there is no folder on this Mac.
+        public var github: [String: String] = [:]
         /// The types of document, in the order they are tried.
         public var kinds: [Kind] = Filing.usualKinds
         /// The order the types are shown in. A type not named comes after.
@@ -187,6 +190,7 @@ public struct Filing {
             rules = try box.decodeIfPresent([Rule].self, forKey: .rules) ?? []
             filed = try box.decodeIfPresent([String: String].self, forKey: .filed) ?? [:]
             repos = try box.decodeIfPresent([String: String].self, forKey: .repos) ?? [:]
+            github = (try? box.decodeIfPresent([String: String].self, forKey: .github)) ?? [:]
             kinds = try box.decodeIfPresent([Kind].self, forKey: .kinds) ?? Filing.usualKinds
             kindOrder = try box.decodeIfPresent([String].self, forKey: .kindOrder) ?? Filing.usualKindOrder
             kind = try box.decodeIfPresent([String: String].self, forKey: .kind) ?? [:]
@@ -257,6 +261,23 @@ public struct Filing {
             let words = name.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
             let clean = Links.cleanTitle(words)
             return clean.isEmpty ? nil : clean.prefix(1).uppercased() + clean.dropFirst()
+        }
+
+        /// The repo a chat's folder is in: the nearest folder above it with
+        /// a `.git`, outside any `.claude/worktrees/` copy. Nil for a folder
+        /// that is not in a repo, or for the home folder itself.
+        public static func repoFolder(ofChatFolder folder: String) -> String? {
+            var path = folder
+            if let worktree = path.range(of: "/.claude/worktrees/") { path = String(path[..<worktree.lowerBound]) }
+            while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+            let home = NSHomeDirectory()
+            while !path.isEmpty, path != "/", path != home {
+                if FileManager.default.fileExists(atPath: path + "/.git") {
+                    return (path as NSString).abbreviatingWithTildeInPath
+                }
+                path = (path as NSString).deletingLastPathComponent
+            }
+            return nil
         }
 
         /// Every project there is, in order: the listed ones, then any that a

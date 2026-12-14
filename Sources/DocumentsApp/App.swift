@@ -14,6 +14,7 @@
 //  document windows, then goes back to where it was when the last one closes.
 
 import SwiftUI
+import WebKit
 import AppKit
 import QuartzCore
 import DocumentsCore
@@ -244,7 +245,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     window.animator().alphaValue = 1
                 }
             }
-            if settings { Self.openSettings() }
+            // "Connect Claude…" leads to the apps to connect: the shelf shows
+            // them itself while it is empty, a window of their own otherwise.
+            if settings, !self.model.links.isEmpty {
+                ConnectWindow.show(store: self.store) { [weak self] in self?.model.adding = true }
+            }
         }
     }
 
@@ -460,6 +465,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(0)
         }
+        if let file = Self.flag("--code-window") {
+            // Draws the GitHub sign-in code window, with a made-up code.
+            let view = CodeView(content: .init(
+                title: "Sign in to GitHub", code: "WDJB-MJHT",
+                steps: ["The code is copied. On the GitHub page, paste it and press Continue.",
+                        "Press Authorize Documents. This window closes by itself."],
+                expires: Date().addingTimeInterval(14 * 60 + 30),
+                page: URL(string: "https://github.com/login/device"), pageTitle: "Open GitHub",
+                closed: {}), close: {})
+                .background(Color(nsColor: .windowBackgroundColor))
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: file))
+            }
+            exit(0)
+        }
+        if let file = Self.flag("--web-setup") {
+            // Draws the "Claude on the web and phone" steps, with a made-up
+            // code, to a picture and quits.
+            let dark = CommandLine.arguments.contains("--dark")
+            let shown = WebConnection(store: model.store, paired: true, code: WebConnector.Code(
+                code: "K7QM-4TXP", connectorAddress: WebConnector.address().appendingPathComponent("mcp").absoluteString,
+                expires: Date().addingTimeInterval(9 * 60 + 41)))
+            let view = VStack(alignment: .leading, spacing: 8) {
+                Text("Claude on the web and phone").font(.headline)
+                WebConnectionPanel(connection: shown)
+                    .padding(14)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            }
+                .padding(20)
+                .frame(width: 480)
+                .background(dark ? Color(white: 0.12) : Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, dark ? .dark : .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: file))
+            }
+            exit(0)
+        }
+        if let file = Self.flag("--repo-page"), let source = Self.flag("--source") {
+            // Draws a Markdown file as its read-only window shows it, and quits.
+            let web = WKWebView(frame: .init(x: 0, y: 0, width: 760, height: 900))
+            if CommandLine.arguments.contains("--dark") { web.appearance = NSAppearance(named: .darkAqua) }
+            // Drawn in a window kept off the screen: a web view draws only in one.
+            let holder = NSWindow(contentRect: .init(x: -10000, y: -10000, width: 760, height: 900),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            holder.contentView = web
+            holder.orderBack(nil)
+            let text = (try? String(contentsOfFile: source, encoding: .utf8)) ?? ""
+            web.loadHTMLString(MarkdownPage.html(text, title: "page"), baseURL: nil)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                web.takeSnapshot(with: nil) { image, _ in
+                    if let image, let tiff = image.tiffRepresentation,
+                       let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: file))
+                    }
+                    exit(0)
+                }
+            }
+            return
+        }
         if let file = Self.flag("--welcome") {
             // Draws a welcome card to a picture and quits: --page 0, 1 or 2
             // for the three first-time cards, none for the card shown at launch.
@@ -498,6 +569,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Links saved by another program with no name yet get one in the background.
         for link in model.links where link.title.isEmpty {
             browser.lookUpName(of: link.url)
+        }
+        startCollectingFromTheWeb()
+    }
+
+    /// Links Claude saved on the web or a phone are collected as the app
+    /// opens and whenever it comes forward.
+    private func startCollectingFromTheWeb() {
+        let web = WebConnection.shared(for: store)
+        web.arrived = { [weak self] in self?.model.reload() }
+        web.collect(force: true)
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { WebConnection.shared?.collect() }
         }
     }
 

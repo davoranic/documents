@@ -182,7 +182,19 @@ func callTool(_ store: Store, _ name: String, _ arguments: [String: Any]) -> (te
         }
         var named = document
         if named.title.isEmpty { named.title = givenTitle }
+        tieRepo()
         return place + " Type: \(book.kind(of: named))."
+    }
+
+    /// A project that has no repo yet is tied to the repo this chat runs in,
+    /// when that is the project the chat's documents go in, so its skills and
+    /// Markdown files show on its page without anyone setting it up.
+    func tieRepo() {
+        let book = filing.read()
+        guard let project = book.project(forChatFolder: chatFolder()),
+              book.names.contains(project), (book.repos[project] ?? "").isEmpty,
+              let repo = Filing.Book.repoFolder(ofChatFolder: chatFolder()) else { return }
+        try? filing.change { $0.repos[project] = repo }
     }
 
     func placed(_ document: Document, fresh: Bool) -> String {

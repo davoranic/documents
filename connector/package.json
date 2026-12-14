@@ -1,0 +1,12 @@
+{
+  "name": "documents-connector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Documents connector: lets Claude on the web and phone save links to the Documents shelf on a Mac.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node local.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
