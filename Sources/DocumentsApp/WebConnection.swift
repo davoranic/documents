@@ -21,7 +21,29 @@ final class WebConnection: ObservableObject {
     let store: Store
     @Published private(set) var paired: Bool
     /// The code to type into Claude, while there is one.
-    @Published private(set) var code: WebConnector.Code?
+    @Published private(set) var code: WebConnector.Code? {
+        didSet {
+            guard code != oldValue, !quiet else { return }
+            if let code {
+                CodeWindow.show(.init(
+                    title: "Connect Claude on the web",
+                    code: code.code,
+                    steps: ["In Claude, open Customize → Connectors and choose Add custom connector.",
+                            "Name it Documents, paste the address below, and choose Connect.",
+                            "Type this code on the page that opens."],
+                    extra: ("Address", code.connectorAddress),
+                    expires: code.expires,
+                    page: URL(string: "https://claude.ai/settings/connectors"),
+                    pageTitle: "Open Claude",
+                    closed: { [weak self] in self?.doneWithCode() },
+                    closeTitle: "Done"))
+            } else {
+                CodeWindow.close()
+            }
+        }
+    }
+    /// Set for a picture, so no window opens.
+    private var quiet = false
     @Published private(set) var working = false
     @Published var problem: String?
     @Published var said: String?
@@ -33,6 +55,7 @@ final class WebConnection: ObservableObject {
     init(store: Store, paired: Bool? = nil, code: WebConnector.Code? = nil) {
         self.store = store
         self.paired = paired ?? (WebConnector.readPairing(beside: store) != nil)
+        self.quiet = code != nil
         self.code = code
     }
 

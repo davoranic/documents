@@ -465,6 +465,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(0)
         }
+        if let file = Self.flag("--code-window") {
+            // Draws the GitHub sign-in code window, with a made-up code.
+            let view = CodeView(content: .init(
+                title: "Sign in to GitHub", code: "WDJB-MJHT",
+                steps: ["The code is copied. On the GitHub page, paste it and press Continue.",
+                        "Press Authorize Documents. This window closes by itself."],
+                expires: Date().addingTimeInterval(14 * 60 + 30),
+                page: URL(string: "https://github.com/login/device"), pageTitle: "Open GitHub",
+                closed: {}), close: {})
+                .background(Color(nsColor: .windowBackgroundColor))
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: file))
+            }
+            exit(0)
+        }
         if let file = Self.flag("--web-setup") {
             // Draws the "Claude on the web and phone" steps, with a made-up
             // code, to a picture and quits.

@@ -19,7 +19,24 @@ final class GitHubAccount: ObservableObject {
 
     @Published private(set) var token: String?
     /// The code to type at github.com while signing in.
-    @Published private(set) var code: GitHubRepos.DeviceCode?
+    @Published private(set) var code: GitHubRepos.DeviceCode? {
+        didSet {
+            guard code != oldValue else { return }
+            if let code {
+                CodeWindow.show(.init(
+                    title: "Sign in to GitHub",
+                    code: code.user_code,
+                    steps: ["The code is copied. On the GitHub page, paste it and press Continue.",
+                            "Press Authorize Documents. This window closes by itself."],
+                    expires: Date().addingTimeInterval(TimeInterval(code.expires_in)),
+                    page: URL(string: code.verification_uri),
+                    pageTitle: "Open GitHub",
+                    closed: { [weak self] in self?.cancel() }))
+            } else {
+                CodeWindow.close()
+            }
+        }
+    }
     @Published var problem: String?
     private var waiting: Task<Void, Never>?
 
