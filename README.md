@@ -120,6 +120,7 @@ size are the Mac's to decide, and the app follows them.
       Settings.swift   the Settings window
       Connectors.swift connecting other apps to the shelf
       Socket.swift     where the connector reaches a running app
+      OfflineCopy.swift saving and showing a document's offline copy
     Sources/documents-mcp/
       main.swift       the connector: an MCP server Claude starts
 
@@ -137,6 +138,22 @@ The file is written in the same shape every program that touches it writes, down
 to the spacing and the order of the fields, so no one's turn at it churns the
 file. `swift test` holds that shape, along with the rules for what counts as a
 link and how a page title becomes a document's name.
+
+## Offline copies
+
+Each document opened in a window is kept as a read-only copy, in an `Offline
+copies` folder beside the shelf file, so it can be read with no connection. A
+copy is a web archive of the frame that holds the document on Claude's page,
+without its scripts, and is shown with scripts off: a faithful picture of the
+document as last seen, not a working page. The document's version is part of
+that frame's address, so a copy is saved again only when the version changes.
+
+The folder and its files are for the owner alone (0700 and 0600), named by a
+digest of each address, kept out of backups, and never meant for the repository
+or iCloud. A copy may take 25 MB and all of them 500 MB, the ones opened
+longest ago going first; a copy goes when its link leaves the shelf, and all of
+them go when copies are switched off in Settings. `DOCUMENTS_NO_NETWORK=1`
+makes a test run behave as if the Mac had no connection.
 
 ## Where it lives
 

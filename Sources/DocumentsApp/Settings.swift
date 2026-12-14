@@ -12,6 +12,7 @@ import DocumentsCore
 enum Defaults {
     static let hidesSiteNavigation = "hidesSiteNavigation"
     static let opensInWebBrowser = "opensInWebBrowser"
+    static let keepsOfflineCopies = "keepsOfflineCopies"
     /// Where the shelf sits at full size, and where it sits while small.
     static let shelfFrame = "shelfFrame"
     static let smallShelfFrame = "smallShelfFrame"
@@ -20,6 +21,7 @@ enum Defaults {
         UserDefaults.standard.register(defaults: [
             hidesSiteNavigation: true,
             opensInWebBrowser: false,
+            keepsOfflineCopies: true,
         ])
     }
 
@@ -30,6 +32,10 @@ enum Defaults {
     static var opensInWebBrowserNow: Bool {
         UserDefaults.standard.bool(forKey: opensInWebBrowser)
     }
+
+    static var keepsOfflineCopiesNow: Bool {
+        UserDefaults.standard.bool(forKey: keepsOfflineCopies)
+    }
 }
 
 struct SettingsView: View {
@@ -38,7 +44,7 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
-            GeneralSettings(browser: browser)
+            GeneralSettings(store: store, browser: browser)
                 .tabItem { Label("General", systemImage: "gearshape") }
             ConnectorSettings(store: store)
                 .tabItem { Label("Connectors", systemImage: "app.connected.to.app.below.fill") }
@@ -50,7 +56,9 @@ struct SettingsView: View {
 // MARK: - General
 
 private struct GeneralSettings: View {
+    let store: Store
     let browser: BrowserController
+    @AppStorage(Defaults.keepsOfflineCopies) private var keepsOfflineCopies = true
     @AppStorage(Defaults.hidesSiteNavigation) private var hidesSiteNavigation = true
     @AppStorage(Defaults.opensInWebBrowser) private var opensInWebBrowser = false
 
@@ -70,9 +78,19 @@ private struct GeneralSettings: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Section {
+                Toggle("Keep an offline copy of each document I open", isOn: $keepsOfflineCopies)
+                Text("A read-only copy is kept on this Mac, for reading a document with no connection. Editing and sharing still need one. Turning this off deletes the copies.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .formStyle(.grouped)
         .onChange(of: hidesSiteNavigation) { browser.siteNavigationSettingChanged() }
+        .onChange(of: keepsOfflineCopies) { _, on in
+            if !on { OfflineCopies(beside: store).removeAll() }
+        }
     }
 }
 

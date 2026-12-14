@@ -337,6 +337,9 @@ final class DocumentBarModel: ObservableObject {
     /// When the document was last opened or saved on the shelf: nil when it
     /// is not on the shelf.
     @Published var touched: Date?
+    /// When the offline copy being shown was saved: nil while the document
+    /// itself is showing.
+    @Published var offlineSaved: Date?
     /// The height, corner and colour of Claude's own footer row, matched so
     /// the two look like one.
     @Published var height: CGFloat = 36
@@ -368,8 +371,10 @@ struct DocumentBar: View {
     var body: some View {
         HStack(spacing: 2) {
             BarButton(title: "Edit", symbol: "pencil", on: model.editing,
-                      help: model.editing ? "Close the chat with Claude" : "Change this document by asking Claude",
+                      help: model.offlineSaved != nil ? "Editing needs a connection"
+                          : model.editing ? "Close the chat with Claude" : "Change this document by asking Claude",
                       action: model.edit)
+                .disabled(model.offlineSaved != nil)
             if Self.showsComment {
                 BarButton(title: model.commenting ? "Done commenting" : "Comment", symbol: "text.bubble",
                           on: model.commenting,
@@ -381,15 +386,27 @@ struct DocumentBar: View {
             BarButton(title: "Share", symbol: "square.and.arrow.up",
                       help: model.canShare ? "Choose who can see this document" : "Claude offers no sharing here",
                       action: model.share)
-                .disabled(!model.canShare)
+                .disabled(!model.canShare || model.offlineSaved != nil)
             BarButton(title: model.copied ? "Copied" : "Copy link",
                       symbol: model.copied ? "checkmark" : "link",
                       help: "Copy this document's link",
                       action: model.copyLink)
             BarButton(title: "Show latest", symbol: "arrow.clockwise",
-                      help: "Load the document again, to see what Claude has changed",
+                      help: model.offlineSaved != nil ? "Try loading the document again"
+                          : "Load the document again, to see what Claude has changed",
                       action: model.showLatest)
-            if let touched = model.touched {
+            if let saved = model.offlineSaved {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    Label("Offline copy, saved " + ShelfModel.ago(saved, now: context.date), systemImage: "wifi.slash")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Skin.muted(scheme))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.leading, 6)
+                        .padding(.trailing, 4)
+                        .help("No connection: this is the copy kept when the document was last opened. It cannot be changed.")
+                }
+            } else if let touched = model.touched {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     Text(ShelfModel.ago(touched, now: context.date))
                         .font(.system(size: 11).monospacedDigit())
