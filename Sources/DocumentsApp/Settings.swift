@@ -127,6 +127,7 @@ private struct ConnectorSettings: View {
                 ForEach(model.states) { app in
                     row(app)
                 }
+                WebConnectionRow(connection: WebConnection.shared(for: store))
             } header: {
                 Text("A connected app can save links to this shelf with their real names, and open them in a document window.")
                     .font(.callout)
@@ -148,9 +149,6 @@ private struct ConnectorSettings: View {
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
-            }
-            Section("Claude on the web and phone") {
-                WebConnectionPanel(connection: WebConnection.shared(for: store))
             }
             Section {
                 RepoFilesToggle()

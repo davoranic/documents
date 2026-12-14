@@ -119,6 +119,8 @@ struct WebConnectionPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             if let code = connection.code {
                 steps(code)
+            } else if compact {
+                EmptyView()
             } else if connection.paired {
                 HStack {
                     Label("Paired", systemImage: "checkmark.circle.fill")
@@ -211,5 +213,38 @@ extension WebConnection {
     func doneWithCode() {
         code = nil
         collect(force: true)
+    }
+}
+
+/// Claude on the web and phone as one more connection in Settings' list:
+/// a switch like the apps', with the steps under it while pairing.
+struct WebConnectionRow: View {
+    @ObservedObject var connection: WebConnection
+
+    private var state: String {
+        if connection.working { return "Working…" }
+        if connection.code != nil { return "Finish in Claude with the code below" }
+        return connection.paired ? "Connected · documents arrive when Documents opens" : "claude.ai, and the Claude app on a phone"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: Binding(
+                get: { connection.paired },
+                set: { on in on ? connection.pair() : connection.unpair() }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Claude on the web and phone")
+                    Text(state)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(connection.working)
+            if connection.code != nil || connection.problem != nil || connection.said != nil {
+                WebConnectionPanel(connection: connection, compact: true)
+                    .padding(.leading, 2)
+            }
+        }
     }
 }
