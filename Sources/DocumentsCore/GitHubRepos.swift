@@ -10,9 +10,9 @@ import Foundation
 
 public enum GitHubRepos {
     /// The id GitHub gave Documents as an app, for signing in. Public, not a
-    /// secret. Empty until the app is registered on GitHub;
+    /// secret: Documents' OAuth app on GitHub.
     /// `DOCUMENTS_GITHUB_CLIENT_ID` names another for tests.
-    public static let usualClientID = ""
+    public static let usualClientID = "Ov23liR8slUSLwogat79"
 
     public static func clientID(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         if let set = environment["DOCUMENTS_GITHUB_CLIENT_ID"], !set.isEmpty { return set }
