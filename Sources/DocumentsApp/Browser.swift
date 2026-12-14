@@ -218,6 +218,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     /// A link from the chat panel that is not for the panel itself: it opens
     /// in a document window of its own.
     var openLink: ((String) -> Void)?
+    /// The document's offline copy: saved after it loads, shown when it cannot.
+    private var offline: OfflineKeeper!
 
     init(address: URL, link: String, store: Store) {
         self.link = link
@@ -324,6 +326,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         web.configuration.userContentController.add(footerWatcher, name: ClaudeFooter.message)
         web.configuration.userContentController.addUserScript(ClaudeFooter.watcher)
+        offline = OfflineKeeper(link: link, store: store, web: web, host: page, bar: barModel)
+        offline.onShow = { [weak self] in
+            self?.placeBar()
+            self?.takePictureForChecking()
+        }
         addressWatcher = web.observe(\.url, options: [.new]) { [weak self] web, _ in
             Task { @MainActor in self?.addressChanged(web.url) }
         }
@@ -344,6 +351,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     func beginLoading() {
         guard !loading else { return }
         loading = true
+        offline.opening()
         web.load(URLRequest(url: address))
     }
 
@@ -539,7 +547,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         pictureTaken = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(4))
-            guard let self, let shot = try? await self.web.takeSnapshot(configuration: nil) else { return }
+            guard let self else { return }
+            let shown = self.offline.shownView ?? self.web
+            guard let shot = try? await shown.takeSnapshot(configuration: nil) else { return }
             let size = self.page.bounds.size
             let scale = self.window?.backingScaleFactor ?? 2
             guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale),
@@ -550,7 +560,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             rep.size = size
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-            shot.draw(in: self.web.frame)
+            shot.draw(in: shown.frame)
             let renderer = ImageRenderer(content: DocumentBar(model: self.barModel)
                 .environment(\.colorScheme, self.bar.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light))
             renderer.scale = scale
@@ -613,6 +623,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     /// window must not do.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard webView === web else { return }
+        offline.committed()
         barModel.canComment = false
         barModel.commenting = false
         footer = nil
@@ -744,6 +755,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         progress.isHidden = true
         nameChanged(webView.title)
         measurePage()
+        offline.loaded()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === web else { return }
+        progress.isHidden = true
+        offline.failed(error)
     }
 
     /// `DOCUMENTS_TRACE=1` prints what the page thinks its own window is, next
@@ -776,6 +794,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         chatAddressWatcher?.invalidate()
         web.configuration.userContentController.removeScriptMessageHandler(forName: ClaudeChatButtons.message)
         web.configuration.userContentController.removeScriptMessageHandler(forName: ClaudeFooter.message)
+        offline.close()
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -823,7 +842,8 @@ extension DocumentWindowController {
 
     /// Loads the document again, to show what Claude has changed in it.
     func showLatest() {
-        web.reload()
+        // After a failed load there is no page to load again, only the address.
+        if offline.isShowing || web.url == nil { web.load(URLRequest(url: address)) } else { web.reload() }
     }
 
     // MARK: Claude's own buttons

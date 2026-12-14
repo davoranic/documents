@@ -447,7 +447,11 @@ final class ShelfModel: ObservableObject {
     func reload() {
         do {
             let fresh = try store.list()
-            if fresh != links { links = fresh }
+            if fresh != links {
+                links = fresh
+                // A document's offline copy goes when its link does.
+                OfflineCopies(for: store).keepOnly(fresh.map(\.url))
+            }
             let filed = filing.read()
             if filed != book { book = filed }
             // Look again for icons now and then, so a new one shows up. The
