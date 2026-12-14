@@ -54,22 +54,18 @@ struct ConnectFirst: View {
             }
             .frame(maxWidth: 320)
 
-            if apps.isEmpty {
-                Text("No app that can connect was found on this Mac: Claude Code, the Claude desktop app, Cursor or Windsurf.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 320)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
-                        if index > 0 { Divider().padding(.leading, 12) }
-                        row(app)
-                    }
+            VStack(spacing: 0) {
+                ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
+                    if index > 0 { Divider().padding(.leading, 12) }
+                    row(app)
                 }
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-                .frame(maxWidth: 340)
+                // Claude on claude.ai and on a phone, by way of the connector
+                // on the web: there whether or not any app is on this Mac.
+                if !apps.isEmpty { Divider().padding(.leading, 12) }
+                WebRow(connection: WebConnection.shared(for: store))
             }
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            .frame(maxWidth: 340)
 
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -94,6 +90,44 @@ struct ConnectFirst: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { if !still { model.reload() } }
+    }
+
+    /// Claude on the web and phone: Set Up, then the steps in place.
+    private struct WebRow: View {
+        @ObservedObject var connection: WebConnection
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Claude on the web and phone")
+                        if !connection.paired {
+                            Text("claude.ai, and the Claude app on a phone")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if connection.working {
+                        ProgressView().controlSize(.small)
+                    } else if connection.code == nil {
+                        if connection.paired {
+                            Label("Paired", systemImage: "checkmark.circle.fill")
+                                .labelStyle(.titleAndIcon)
+                                .font(.callout)
+                                .foregroundStyle(.green)
+                        } else {
+                            Button("Set Up") { connection.pair() }
+                        }
+                    }
+                }
+                if connection.code != nil || connection.problem != nil {
+                    WebConnectionPanel(connection: connection, compact: true)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+        }
     }
 
     private func row(_ app: Connectors.State) -> some View {

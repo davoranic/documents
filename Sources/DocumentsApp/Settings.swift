@@ -149,6 +149,9 @@ private struct ConnectorSettings: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 4)
             }
+            Section("Claude on the web and phone") {
+                WebConnectionPanel(connection: WebConnection.shared(for: store))
+            }
         }
         .formStyle(.grouped)
         .onAppear { model.reload() }
