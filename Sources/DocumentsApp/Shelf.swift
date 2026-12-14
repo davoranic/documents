@@ -1836,12 +1836,15 @@ struct ProjectCard: View {
             }
             // White under the picture, on the page's colour, with a thin
             // border as the header card has.
-            .background(hovering ? Skin.sunk(scheme) : Skin.surface(scheme))
+            // Under the pointer the card stays its own colour and lifts: a
+            // card that rises and greys at once reads as pressed in, or off.
+            .background(Skin.surface(scheme))
             .clipShape(.rect(cornerRadius: Skin.radius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: Skin.radius, style: .continuous)
-                    .strokeBorder(Skin.border(scheme))
+                    .strokeBorder(hovering ? Skin.muted(scheme).opacity(0.45) : Skin.border(scheme))
             }
+            .shadow(color: .black.opacity(hovering ? (scheme == .dark ? 0.45 : 0.12) : 0), radius: hovering ? 10 : 0, y: hovering ? 5 : 0)
             .overlay {
                 if chosen {
                     RoundedRectangle(cornerRadius: Skin.radius, style: .continuous)
