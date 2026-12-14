@@ -259,6 +259,23 @@ public struct Filing {
             return clean.isEmpty ? nil : clean.prefix(1).uppercased() + clean.dropFirst()
         }
 
+        /// The repo a chat's folder is in: the nearest folder above it with
+        /// a `.git`, outside any `.claude/worktrees/` copy. Nil for a folder
+        /// that is not in a repo, or for the home folder itself.
+        public static func repoFolder(ofChatFolder folder: String) -> String? {
+            var path = folder
+            if let worktree = path.range(of: "/.claude/worktrees/") { path = String(path[..<worktree.lowerBound]) }
+            while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+            let home = NSHomeDirectory()
+            while !path.isEmpty, path != "/", path != home {
+                if FileManager.default.fileExists(atPath: path + "/.git") {
+                    return (path as NSString).abbreviatingWithTildeInPath
+                }
+                path = (path as NSString).deletingLastPathComponent
+            }
+            return nil
+        }
+
         /// Every project there is, in order: the listed ones, then any that a
         /// rule or a filed document names. Unfiled is not one of them.
         public var names: [String] {

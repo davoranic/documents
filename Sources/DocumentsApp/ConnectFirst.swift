@@ -67,6 +67,20 @@ struct ConnectFirst: View {
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             .frame(maxWidth: 340)
 
+            // A source of another kind, kept apart from the Claude apps.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("More sources")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+                RepoFilesToggle(compact: true)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .frame(maxWidth: 340)
+
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
@@ -157,5 +171,47 @@ struct ConnectFirst: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
+    }
+}
+
+/// The connect screen in a window of its own, for when the shelf already
+/// holds documents and so does not show it: where the welcome's "Connect
+/// Claude…" leads.
+@MainActor
+final class ConnectWindow: NSWindowController, NSWindowDelegate {
+    private static var shown: ConnectWindow?
+
+    static func show(store: Store, addByHand: @escaping () -> Void) {
+        if let shown {
+            shown.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let made = ConnectWindow(store: store, addByHand: addByHand)
+        shown = made
+        made.window?.center()
+        made.showWindow(nil)
+        made.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private init(store: Store, addByHand: @escaping () -> Void) {
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 440, height: 560),
+                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "Connect Claude"
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+        window.delegate = self
+        window.contentView = NSHostingView(rootView: ConnectFirst(store: store) { [weak window] in
+            window?.close()
+            addByHand()
+        })
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func windowWillClose(_ notification: Notification) {
+        Self.shown = nil
     }
 }

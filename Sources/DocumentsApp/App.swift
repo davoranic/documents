@@ -245,7 +245,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     window.animator().alphaValue = 1
                 }
             }
-            if settings { Self.openSettings() }
+            // "Connect Claude…" leads to the apps to connect: the shelf shows
+            // them itself while it is empty, a window of their own otherwise.
+            if settings, !self.model.links.isEmpty {
+                ConnectWindow.show(store: self.store) { [weak self] in self?.model.adding = true }
+            }
         }
     }
 

@@ -8,6 +8,54 @@ import DocumentsCore
 import SwiftUI
 import WebKit
 
+extension Defaults {
+    /// Whether projects show the skills and Markdown files of their repos:
+    /// a source of its own, switched on beside the connections.
+    static let showsRepoFiles = "showsRepoFiles"
+}
+
+/// The switch for repo files, as Settings and the empty shelf show it.
+struct RepoFilesToggle: View {
+    @AppStorage(Defaults.showsRepoFiles) private var on = false
+    var compact = false
+
+    var body: some View {
+        Toggle(isOn: $on) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Repo files")
+                Text("Skills and Markdown files from each project's repo folder on this Mac")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(DrawnSwitch())
+    }
+}
+
+/// A switch drawn in SwiftUI rather than by AppKit, so that it looks the
+/// same in the window and in a picture of it.
+struct DrawnSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 10) {
+            configuration.label
+            Spacer(minLength: 8)
+            Capsule()
+                .fill(configuration.isOn ? Color.accentColor : Color.secondary.opacity(0.3))
+                .frame(width: 38, height: 22)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(.white)
+                        .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+                        .padding(2)
+                }
+                .animation(.easeOut(duration: 0.15), value: configuration.isOn)
+                .onTapGesture { configuration.isOn.toggle() }
+                .accessibilityRepresentation { Toggle("Repo files", isOn: configuration.$isOn) }
+        }
+    }
+}
+
 /// The "Skills" and "Repo files" cards under a project's documents.
 struct RepoShelf: View {
     @ObservedObject var model: ShelfModel
@@ -21,8 +69,29 @@ struct RepoShelf: View {
 
     private var repo: URL? { model.book.repo(of: project) }
 
+    @AppStorage(Defaults.showsRepoFiles) private var on = false
+
     var body: some View {
+        if on || still { shelf }
+    }
+
+    private var shelf: some View {
         Group {
+            if repo == nil, !still {
+                // Not tied to a repo yet: one quiet way to do it.
+                HStack {
+                    Button { chooseRepo() } label: {
+                        Label("Link this project's repo folder…", systemImage: "folder.badge.plus")
+                            .font(.callout)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Skin.accent(scheme))
+                    .help("Show the project's skills and Markdown files from the folder its repo is cloned into")
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 14)
+            }
             if let repo {
                 if missing {
                     Label("The repo folder is not at \(repo.path)", systemImage: "exclamationmark.triangle")
@@ -41,8 +110,18 @@ struct RepoShelf: View {
                         }
                     }
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 6)
                 }
+                if !still { HStack(spacing: 12) {
+                    Spacer()
+                    Button("Change Repo Folder…") { chooseRepo() }
+                    Button("Unlink") { setRepo(nil) }
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(Skin.muted(scheme))
+                .padding(.horizontal, 20)
+                .padding(.bottom, 14) }
             }
         }
         .task(id: repo) { await look() }
@@ -50,6 +129,31 @@ struct RepoShelf: View {
         // changed in the repo shows without leaving the project.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await look() }
+        }
+    }
+
+    /// Asks for the folder the project's repo is cloned into.
+    private func chooseRepo() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Link"
+        panel.message = "Choose the folder of \(project)'s repo: the one with its README."
+        if let repo { panel.directoryURL = repo }
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        setRepo(folder)
+    }
+
+    private func setRepo(_ folder: URL?) {
+        let path = folder.map { ($0.path as NSString).abbreviatingWithTildeInPath }
+        do {
+            try Filing(beside: model.store).change { $0.repos[project] = path }
+            found = nil
+            missing = false
+            model.reload()
+        } catch {
+            model.problem = error.localizedDescription
         }
     }
 

@@ -102,3 +102,14 @@ private func madeUpRepo() throws -> URL {
     #expect(html.contains("<h1>Watering</h1>"))
     #expect(html.contains("default-src 'none'"))
 }
+
+@Test func aChatsRepoIsFoundAboveItsFolderAndOutsideWorktrees() throws {
+    let repo = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tie-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+    let inner = repo.appendingPathComponent("Sources/App").path
+    let worktree = repo.appendingPathComponent(".claude/worktrees/some-branch/Sources").path
+    let expected = (repo.path as NSString).abbreviatingWithTildeInPath
+    #expect(Filing.Book.repoFolder(ofChatFolder: inner) == expected)
+    #expect(Filing.Book.repoFolder(ofChatFolder: worktree) == expected)
+    #expect(Filing.Book.repoFolder(ofChatFolder: "/no/such/made-up/folder") == nil)
+}

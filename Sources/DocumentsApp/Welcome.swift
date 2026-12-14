@@ -46,7 +46,7 @@ enum WelcomePage: Int, CaseIterable, Identifiable {
     ]
 
     static let readyTitle = "Let’s start"
-    static let readyDetail = "Open the shelf to see what is already on it. To have new documents arrive on their own, connect Claude in Settings."
+    static let readyDetail = "Open the shelf to see what is already on it. To have new documents arrive on their own, connect Claude."
     static let readySymbol = "sparkles"
     static let connectTitle = "Connect Claude…"
     static let openTitle = "Open Documents"
@@ -58,7 +58,7 @@ struct WelcomeView: View {
     let firstTime: Bool
     /// Drawn in place, for a picture.
     var still = false
-    /// Hands over to the shelf; `settings` opens Settings as well.
+    /// Hands over to the shelf; `settings` shows the apps to connect as well.
     let done: (_ settings: Bool) -> Void
 
     @Environment(\.colorScheme) private var scheme

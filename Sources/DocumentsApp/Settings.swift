@@ -152,6 +152,11 @@ private struct ConnectorSettings: View {
             Section("Claude on the web and phone") {
                 WebConnectionPanel(connection: WebConnection.shared(for: store))
             }
+            Section {
+                RepoFilesToggle()
+            } header: {
+                Text("More sources")
+            }
         }
         .formStyle(.grouped)
         .onAppear { model.reload() }
