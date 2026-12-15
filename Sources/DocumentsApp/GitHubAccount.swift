@@ -159,7 +159,7 @@ struct GitHubToggle: View {
     private var state: String {
         if account.code != nil { return "Approve the code on github.com" }
         if account.signedIn { return "Signed in · public and private repos" }
-        return "Skills and Markdown files from each project's repo on GitHub"
+        return "Skills and Markdown files from repos on GitHub"
     }
 
     var body: some View {

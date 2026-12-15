@@ -143,7 +143,7 @@ private struct ConnectorSettings: View {
         Form {
             Section {
                 ForEach(model.states) { app in
-                    row(app)
+                    ConnectionRow(app: app, model: model, dataPath: store.path.path)
                 }
                 WebConnectionRow(connection: WebConnection.shared(for: store))
             } header: {
@@ -178,16 +178,24 @@ private struct ConnectorSettings: View {
         .formStyle(.grouped)
         .onAppear { model.reload() }
     }
+}
 
-    private func row(_ app: Connectors.State) -> some View {
+/// One app in the list of connections, as a switch: the same row in Settings
+/// and on the empty shelf.
+struct ConnectionRow: View {
+    let app: Connectors.State
+    @ObservedObject var model: ConnectorModel
+    let dataPath: String
+
+    var body: some View {
         let missing = !app.installed && !app.connected
         let state = model.working == app.id ? "Working…"
             : missing ? "Not installed on this Mac"
             : app.connected ? "Connected · \(app.note)"
             : "Not connected"
-        return Toggle(isOn: Binding(
+        Toggle(isOn: Binding(
             get: { app.connected },
-            set: { model.set(app.id, on: $0, dataPath: store.path.path) }
+            set: { model.set(app.id, on: $0, dataPath: dataPath) }
         )) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.name)

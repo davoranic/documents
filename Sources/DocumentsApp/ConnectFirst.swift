@@ -30,71 +30,73 @@ struct ConnectFirst: View {
         return NSApp?.applicationIconImage
     }()
 
-    private var anyConnected: Bool { apps.contains { $0.connected } }
+    private var anyConnected: Bool { apps.contains { $0.connected } || web.paired }
 
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 0)
+        // A picture cannot draw a scroll view's contents, so it gets them bare.
+        if still {
+            content
+        } else {
+            ScrollView { content }
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.center)
+                .onAppear { model.reload() }
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 14) {
             if let icon = Self.appIcon {
                 Image(nsImage: icon)
                     .resizable()
-                    .frame(width: 72, height: 72)
+                    .frame(width: 56, height: 56)
                     .accessibilityHidden(true)
             }
             VStack(spacing: 6) {
-                Text(anyConnected ? "Connected. Waiting for a document" : "Connect Claude")
+                Text("Connect Claude")
                     .font(.title2.weight(.semibold))
-                Text(anyConnected
-                     ? "The next document Claude makes for you is saved here, under its real name."
-                     : "Connect Documents to Claude, and every document Claude makes for you is saved here.")
+                Text("Switch on the Claude apps you use. Every document Claude makes for you is saved here, under its real name.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: 320)
+            .frame(maxWidth: 340)
 
-            VStack(spacing: 0) {
+            // The same switches as Settings: the Claude apps on this Mac,
+            // then Claude on claude.ai and on a phone.
+            group(nil) {
                 ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
                     if index > 0 { Divider().padding(.leading, 12) }
-                    row(app)
+                    ConnectionRow(app: app, model: model, dataPath: store.path.path)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
                 }
-                // Claude on claude.ai and on a phone, by way of the connector
-                // on the web: there whether or not any app is on this Mac.
                 if !apps.isEmpty { Divider().padding(.leading, 12) }
-                WebRow(connection: WebConnection.shared(for: store))
+                WebConnectionRow(connection: web)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
             }
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-            .frame(maxWidth: 340)
 
             // A source of another kind, kept apart from the Claude apps.
-            VStack(alignment: .leading, spacing: 6) {
-                Text("More sources")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 4)
-                VStack(spacing: 0) {
-                    RepoFilesToggle(compact: true)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                    Divider().padding(.leading, 12)
-                    GitHubToggle(compact: true)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                }
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            group("More sources") {
+                RepoFilesToggle(compact: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                Divider().padding(.leading, 12)
+                GitHubToggle(compact: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
             }
-            .frame(maxWidth: 340)
 
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .frame(maxWidth: 340)
-            } else if let said = model.said {
-                Label(said, systemImage: "checkmark.circle.fill")
+            } else if anyConnected {
+                // What to do next, once something is on: nothing is "waiting".
+                Label("Ask Claude for a document, and it lands here.", systemImage: "sparkles")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: 340)
@@ -106,78 +108,27 @@ struct ConnectFirst: View {
                     .foregroundStyle(Color.accentColor)
             }
             .buttonStyle(.plain)
-            Spacer(minLength: 0)
         }
+        .toggleStyle(DrawnSwitch())
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { if !still { model.reload() } }
+        .frame(maxWidth: .infinity)
     }
 
-    /// Claude on the web and phone: Set Up, then the steps in place.
-    private struct WebRow: View {
-        @ObservedObject var connection: WebConnection
+    private var web: WebConnection { WebConnection.shared(for: store) }
 
-        var body: some View {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Claude on the web and phone")
-                        if !connection.paired {
-                            Text("claude.ai, and the Claude app on a phone")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    if connection.working {
-                        ProgressView().controlSize(.small)
-                    } else if connection.code == nil {
-                        if connection.paired {
-                            Label("Paired", systemImage: "checkmark.circle.fill")
-                                .labelStyle(.titleAndIcon)
-                                .font(.callout)
-                                .foregroundStyle(.green)
-                        } else {
-                            Button("Set Up") { connection.pair() }
-                        }
-                    }
-                }
-                if connection.code != nil || connection.problem != nil {
-                    WebConnectionPanel(connection: connection, compact: true)
-                }
+    private func group(_ title: String?, @ViewBuilder rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            VStack(spacing: 0, content: rows)
+                .frame(maxWidth: .infinity)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
         }
-    }
-
-    private func row(_ app: Connectors.State) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(app.name)
-                if app.connected {
-                    Text(app.note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 8)
-            if model.working == app.id {
-                ProgressView().controlSize(.small)
-            } else if app.connected {
-                Label("Connected", systemImage: "checkmark.circle.fill")
-                    .labelStyle(.titleAndIcon)
-                    .font(.callout)
-                    .foregroundStyle(.green)
-            } else {
-                Button("Connect") {
-                    model.set(app.id, on: true, dataPath: store.path.path)
-                }
-                .disabled(model.working != nil)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .frame(maxWidth: 340)
     }
 }
 

@@ -23,7 +23,7 @@ struct RepoFilesToggle: View {
         Toggle(isOn: $on) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Repo folders on this Mac")
-                Text("Skills and Markdown files from each project's repo folder")
+                Text("Skills and Markdown files from repo folders")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
