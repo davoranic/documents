@@ -47,6 +47,8 @@ enum WelcomePage: Int, CaseIterable, Identifiable {
 
     static let readyTitle = "Let’s start"
     static let readyDetail = "Open the shelf to see what is already on it. To have new documents arrive on their own, connect Claude."
+    /// The same card on an empty shelf, where the shelf itself is the place to connect.
+    static let readyDetailEmpty = "Connect Claude, and every document it makes for you arrives on the shelf on its own."
     static let readySymbol = "sparkles"
     static let connectTitle = "Connect Claude…"
     static let openTitle = "Open Documents"
@@ -160,7 +162,7 @@ struct WelcomeView: View {
                 switch card {
                 case .welcome: WelcomeCard(icon: icon)
                 case .features: FeaturesCard()
-                case .ready: ReadyCard()
+                case .ready: ReadyCard(empty: model.links.isEmpty)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -197,7 +199,15 @@ struct WelcomeView: View {
             HStack(spacing: 10) {
                 PageDots(count: pages.count, current: page) { go(to: $0) }
                 Spacer()
-                if page == pages.count - 1 {
+                if page == pages.count - 1, model.links.isEmpty {
+                    // An empty shelf is itself the screen to connect from, so
+                    // opening it and connecting would be one button twice.
+                    Button { done(true) } label: {
+                        Label(WelcomePage.connectTitle, systemImage: "link")
+                    }
+                    .buttonStyle(WelcomeButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+                } else if page == pages.count - 1 {
                     Button { done(true) } label: {
                         Label(WelcomePage.connectTitle, systemImage: "link")
                     }
@@ -322,6 +332,7 @@ private struct FeaturesCard: View {
 /// The last card: a symbol and what to do next. Its two ways in are the
 /// footer's buttons.
 private struct ReadyCard: View {
+    var empty = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -338,7 +349,7 @@ private struct ReadyCard: View {
                     .kerning(-1)
                     .foregroundStyle(Skin.text(scheme))
                     .cascade(2)
-                Text(WelcomePage.readyDetail)
+                Text(empty ? WelcomePage.readyDetailEmpty : WelcomePage.readyDetail)
                     .font(.system(size: 15))
                     .lineSpacing(2)
                     .foregroundStyle(Skin.muted(scheme))

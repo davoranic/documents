@@ -28,12 +28,12 @@ final class WebConnection: ObservableObject {
                 CodeWindow.show(.init(
                     title: "Connect Claude on the web",
                     code: code.code,
-                    steps: ["In Claude, open Customize → Connectors and choose Add custom connector.",
-                            "Name it Documents, paste the address below, and choose Connect.",
-                            "Type this code on the page that opens."],
+                    steps: ["The address is copied. On the Claude page, choose Add custom connector.",
+                            "Name it Documents, paste the address, and choose Connect.",
+                            "Type this code on the page that opens, then press Done."],
                     extra: ("Address", code.connectorAddress),
                     expires: code.expires,
-                    page: URL(string: "https://claude.ai/settings/connectors"),
+                    page: URL(string: Self.connectorsPage),
                     pageTitle: "Open Claude",
                     closed: { [weak self] in self?.doneWithCode() },
                     closeTitle: "Done"))
@@ -42,6 +42,7 @@ final class WebConnection: ObservableObject {
             }
         }
     }
+    static let connectorsPage = "https://claude.ai/settings/connectors"
     /// Set for a picture, so no window opens.
     private var quiet = false
     @Published private(set) var working = false
@@ -85,6 +86,11 @@ final class WebConnection: ObservableObject {
                 }
                 paired = true
                 self.code = code
+                // As with GitHub: what goes in first is on the clipboard and
+                // the page is open, so the window only has to say what's next.
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code.connectorAddress, forType: .string)
+                if let page = URL(string: Self.connectorsPage) { NSWorkspace.shared.open(page) }
             } catch {
                 problem = error.localizedDescription
             }

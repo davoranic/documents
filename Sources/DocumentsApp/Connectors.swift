@@ -10,7 +10,11 @@ import Foundation
 import DocumentsCore
 
 enum Connectors {
-    static let serverName = "link-shelf"
+    /// A test copy (its own bundle id, its own shelf) connects under a name of
+    /// its own, so switching it on never takes over the real app's entry in
+    /// Claude, Windsurf or Cursor.
+    static let serverName = Bundle.main.bundleIdentifier == "com.davoranic.documents.test"
+        ? "link-shelf-test" : "link-shelf"
 
     private enum Kind {
         /// Managed with the `claude mcp` command; status read from `~/.claude.json`.
