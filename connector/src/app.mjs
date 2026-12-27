@@ -25,6 +25,7 @@ const protocols = ['2025-06-18', '2025-03-26', '2024-11-05']
 
 const pairingSeconds = 10 * 60
 const codeSeconds = 5 * 60
+const repeatSeconds = 2 * 60
 const accessSeconds = 60 * 60
 const inboxLimit = 500
 const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // no 0/O, 1/I/L
@@ -304,10 +305,22 @@ ${problem ? `<p class="problem">${escape(problem)}</p>` : ''}
     if (request.method !== 'POST') return page({ client: asked.client, fields })
 
     const code = tidyCode(fields.pairing)
-    const account = code ? await store.get(`pairing:${code}`) : null
+    // One sign-in, by the questions Claude sent with it. The same one sent
+    // twice (a double click) goes through again; the grant it gets is still
+    // only good with that sign-in's own verifier.
+    const asking = sha256(JSON.stringify([fields.client_id, asked.redirect, fields.code_challenge, fields.state ?? '']))
+    let account = code ? await store.get(`pairing:${code}`) : null
+    if (code && !account) {
+      const typed = JSON.parse((await store.get(`typed:${code}`)) ?? 'null')
+      if (typed?.asking === asking && typed.until > nowSeconds()) account = typed.account
+      else if (typed) {
+        return page({ client: asked.client, fields, problem: 'That code has already been used. If Claude shows Documents as connected, you are done and can close this page. If not, choose Reconnect in Documents for a new code.' })
+      }
+    }
     if (!account || !(await store.get(`account:${account}`))) {
       return page({ client: asked.client, fields, problem: 'That code is not right, or it has run out. Documents makes a new one each time you ask.' })
     }
+    await store.set(`typed:${code}`, JSON.stringify({ account, asking, until: nowSeconds() + repeatSeconds }), { seconds: pairingSeconds, onlyIfNew: true })
     await store.del(`pairing:${code}`)
     const grant = tokens.seal({
       k: 'code', a: account, c: sha256(fields.client_id), r: asked.redirect, ch: fields.code_challenge,

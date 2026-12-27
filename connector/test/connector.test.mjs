@@ -112,6 +112,28 @@ test('the Mac can tell being paired from Claude being signed in', async () => {
   assert.equal((await status(paired.deviceToken)).signedInAt, seen.signedInAt)
 })
 
+test('a sign-in sent twice goes through; a used code says so elsewhere', async () => {
+  const { call } = setUp()
+  const paired = await (await call('/device/pair', { method: 'POST' })).json()
+  const client = await (await call('/register', { method: 'POST', json: { client_name: 'Claude', redirect_uris: [claudeBack] } })).json()
+  const verifier = randomBytes(32).toString('base64url')
+  const form = { client_id: client.client_id, redirect_uri: claudeBack, response_type: 'code', state: 'one',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', pairing: paired.code }
+  assert.equal((await call('/authorize', { method: 'POST', form })).status, 302)
+  const twice = await call('/authorize', { method: 'POST', form })
+  assert.equal(twice.status, 302)
+  const tokens = await call('/token', { method: 'POST', form: { grant_type: 'authorization_code', client_id: client.client_id,
+    redirect_uri: claudeBack, code_verifier: verifier, code: new URL(twice.headers.get('location')).searchParams.get('code') } })
+  assert.equal(tokens.status, 200)
+  for (const other of [{ state: 'two' }, { code_challenge: 'another' }]) {
+    const refused = await call('/authorize', { method: 'POST', form: { ...form, ...other } })
+    assert.equal(refused.status, 400)
+    assert.match(await refused.text(), /already been used/)
+  }
+  const wrong = await call('/authorize', { method: 'POST', form: { ...form, pairing: 'AAAA-AAAA' } })
+  assert.match(await wrong.text(), /not right/)
+})
+
 test('a code is good once, with its own verifier, and the pairing code too', async () => {
   const { call } = setUp()
   const { client, verifier, code, paired } = await signIn(call)
