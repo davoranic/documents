@@ -45,6 +45,13 @@ private func freshStore(_ name: String) -> Store {
     #expect(Filing(beside: store).read().project(of: links[0]) == "Kitchen")
 }
 
+@Test func pairedIsNotTheSameAsClaudeBeingConnected() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(WebConnector.Status().says(now: now) == "Claude has not used it yet")
+    #expect(WebConnector.Status(seenAt: 1_799_999_990).says(now: now) == "Claude last used it just now")
+    #expect(WebConnector.Status(seenAt: 1_799_999_990 - 3 * 86_400).says(now: now).hasPrefix("Claude last used it "))
+}
+
 @Test func thePairingIsKeptPrivatelyBesideTheShelf() throws {
     let store = freshStore("pairing")
     #expect(WebConnector.readPairing(beside: store) == nil)
@@ -147,6 +154,9 @@ func theWholeWayRoundWithTheRealConnector() async throws {
     let (code, token) = try await WebConnector.Client(address: here).pair()
     let device = try #require(token)
 
+    let mac = WebConnector.Client(address: here, deviceToken: device)
+    #expect(try await mac.status() == WebConnector.Status())
+
     // Claude's side: register, type the code, swap the code for a token.
     func post(_ path: String, _ body: Data, _ type: String, bearer: String? = nil) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: here.appendingPathComponent(path))
@@ -180,6 +190,11 @@ func theWholeWayRoundWithTheRealConnector() async throws {
         "grant_type": "authorization_code", "code": grant, "client_id": clientID, "redirect_uri": back, "code_verifier": verifier,
     ]), "application/x-www-form-urlencoded")
     let access = try #require((try JSONSerialization.jsonObject(with: issued) as? [String: Any])?["access_token"] as? String)
+    let signedIn = try await mac.status()
+    #expect(signedIn.signedInAt != nil && signedIn.seenAt != nil)
+    // Reconnecting: a new code for the same Mac, which keeps its pairing.
+    let (again, newToken) = try await mac.pair()
+    #expect(newToken == nil && again.code != code.code)
     let call: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [
         "name": "save_link", "arguments": ["url": "https://claude.ai/artifact/MadeUpE2E", "title": "Compost guide", "project": "Garden"]]]
     let (said, _) = try await post("mcp", try JSONSerialization.data(withJSONObject: call), "application/json", bearer: access)

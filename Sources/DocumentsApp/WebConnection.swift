@@ -28,12 +28,12 @@ final class WebConnection: ObservableObject {
                 CodeWindow.show(.init(
                     title: "Connect Claude on the web",
                     code: code.code,
-                    steps: ["In Claude, open Customize → Connectors and choose Add custom connector.",
-                            "Name it Documents, paste the address below, and choose Connect.",
+                    steps: ["In Claude, open Connectors. If Documents is there, choose Connect on it.",
+                            "If it is not, choose Add custom connector, name it Documents, paste the address below, and choose Connect.",
                             "Type this code on the page that opens."],
                     extra: ("Address", code.connectorAddress),
                     expires: code.expires,
-                    page: URL(string: "https://claude.ai/settings/connectors"),
+                    page: URL(string: "https://claude.ai/customize/connectors"),
                     pageTitle: "Open Claude",
                     closed: { [weak self] in self?.doneWithCode() },
                     closeTitle: "Done"))
@@ -50,12 +50,17 @@ final class WebConnection: ObservableObject {
     /// Called after links have arrived, so the shelf shows them at once.
     var arrived: (() -> Void)?
 
+    /// What the connector has seen of Claude; nil until it has said.
+    @Published private(set) var status: WebConnector.Status?
+    private var watching: Task<Void, Never>?
+
     private var lastCollected = Date.distantPast
 
-    init(store: Store, paired: Bool? = nil, code: WebConnector.Code? = nil) {
+    init(store: Store, paired: Bool? = nil, code: WebConnector.Code? = nil, status: WebConnector.Status? = nil) {
         self.store = store
         self.paired = paired ?? (WebConnector.readPairing(beside: store) != nil)
-        self.quiet = code != nil
+        self.quiet = code != nil || status != nil
+        self.status = status
         self.code = code
     }
 
@@ -79,19 +84,75 @@ final class WebConnection: ObservableObject {
         Task {
             defer { working = false }
             do {
+                // Known before the code is, so that Claude signing in shows.
+                let before = paired ? try? await client.status() : WebConnector.Status()
                 let (code, token) = try await client.pair()
                 if let token {
                     try WebConnector.keep(.init(address: client.address.absoluteString, deviceToken: token), beside: store)
                 }
                 paired = true
                 self.code = code
+                if let before { watch(for: code, since: before) }
             } catch {
                 problem = error.localizedDescription
             }
         }
     }
 
+    /// Waits for the code to be typed into Claude, and then says so.
+    private func watch(for code: WebConnector.Code, since before: WebConnector.Status) {
+        watching?.cancel()
+        let client = client
+        watching = Task { [weak self] in
+            while !Task.isCancelled, Date() < code.expires {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, let now = try? await client.status() else { continue }
+                guard !Task.isCancelled, let self, self.code == code else { return }
+                if now.signedInAt != before.signedInAt {
+                    self.status = now
+                    self.code = nil
+                    self.said = "Claude is connected."
+                    return
+                }
+            }
+        }
+    }
+
+    /// Asks the connector what it has seen of Claude.
+    func refreshStatus() {
+        guard paired, !quiet else { return }
+        let client = client
+        Task {
+            do {
+                status = try await client.status()
+            } catch WebConnector.Problem.notPaired {
+                lostPairing()
+            } catch {
+                status = nil // cannot be reached: say only what is known here
+            }
+        }
+    }
+
+    private func lostPairing() {
+        guard !working else { return }
+        try? WebConnector.keep(nil, beside: store)
+        watching?.cancel()
+        paired = false
+        status = nil
+        code = nil
+    }
+
+    /// What is known, in a line. Paired is this Mac's side only, so it is
+    /// never said as "Connected".
+    var state: String {
+        if working { return "Working…" }
+        if code != nil { return "Finish in Claude with the code below" }
+        if !paired { return "claude.ai, and the Claude app on a phone" }
+        return status.map { $0.says() } ?? "Set up on this Mac"
+    }
+
     func unpair() {
+        watching?.cancel()
         working = true
         problem = nil
         let client = client
@@ -102,6 +163,7 @@ final class WebConnection: ObservableObject {
             try? await client.forget()
             try? WebConnector.keep(nil, beside: store)
             paired = false
+            status = nil
             code = nil
             said = "This Mac is no longer paired. Remove Documents from Claude's connectors too."
         }
@@ -122,9 +184,7 @@ final class WebConnection: ObservableObject {
                     arrived?()
                 }
             } catch WebConnector.Problem.notPaired {
-                try? WebConnector.keep(nil, beside: store)
-                paired = false
-                code = nil
+                lostPairing()
             } catch {
                 // Offline or the connector is down: try again next time.
             }
@@ -187,8 +247,8 @@ struct WebConnectionPanel: View {
 
     private func steps(_ code: WebConnector.Code) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            step(1, "In Claude, open Customize → Connectors and choose Add custom connector.")
-            step(2, "Name it Documents, and paste this address:")
+            step(1, "In Claude, open Connectors. If Documents is there, choose Connect on it and go to step 3.")
+            step(2, "If it is not, choose Add custom connector, name it Documents, paste this address, and choose Connect:")
             HStack(spacing: 6) {
                 Text(code.connectorAddress)
                     .font(.callout.monospaced())
@@ -203,7 +263,7 @@ struct WebConnectionPanel: View {
                     NSPasteboard.general.setString(code.connectorAddress, forType: .string)
                 }
             }
-            step(3, "Choose Connect, and type this code:")
+            step(3, "Type this code on the page that opens:")
             HStack(alignment: .firstTextBaseline) {
                 Text(code.code)
                     .font(.system(size: compact ? 22 : 26, weight: .semibold, design: .monospaced))
@@ -234,7 +294,9 @@ struct WebConnectionPanel: View {
 
 extension WebConnection {
     func doneWithCode() {
+        watching?.cancel()
         code = nil
+        refreshStatus()
         collect(force: true)
     }
 }
@@ -244,12 +306,6 @@ extension WebConnection {
 struct WebConnectionRow: View {
     @ObservedObject var connection: WebConnection
 
-    private var state: String {
-        if connection.working { return "Working…" }
-        if connection.code != nil { return "Finish in Claude with the code below" }
-        return connection.paired ? "Connected · documents arrive when Documents opens" : "claude.ai, and the Claude app on a phone"
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: Binding(
@@ -258,16 +314,28 @@ struct WebConnectionRow: View {
             )) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Claude on the web and phone")
-                    Text(state)
+                    Text(connection.state)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .disabled(connection.working)
+            if connection.paired, connection.code == nil {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("If Claude shows Documents as disconnected, connect it again with a new code.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Reconnect…") { connection.pair() }
+                }
+                .disabled(connection.working)
+            }
             if connection.code != nil || connection.problem != nil || connection.said != nil {
                 WebConnectionPanel(connection: connection, compact: true)
                     .padding(.leading, 2)
             }
         }
+        .onAppear { connection.refreshStatus() }
     }
 }

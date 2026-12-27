@@ -485,14 +485,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let file = Self.flag("--web-setup") {
             // Draws the "Claude on the web and phone" steps, with a made-up
-            // code, to a picture and quits.
+            // code, to a picture and quits. With --paired, Settings' row for
+            // a Mac already set up, as it is between codes.
             let dark = CommandLine.arguments.contains("--dark")
+            let row = CommandLine.arguments.contains("--paired") ? WebConnection(
+                store: model.store, paired: true,
+                status: .init(signedInAt: 1, seenAt: Int64(Date().timeIntervalSince1970) - 3 * 86_400)) : nil
             let shown = WebConnection(store: model.store, paired: true, code: WebConnector.Code(
                 code: "K7QM-4TXP", connectorAddress: WebConnector.address().appendingPathComponent("mcp").absoluteString,
                 expires: Date().addingTimeInterval(9 * 60 + 41)))
             let view = VStack(alignment: .leading, spacing: 8) {
                 Text("Claude on the web and phone").font(.headline)
-                WebConnectionPanel(connection: shown)
+                Group {
+                    if let row { WebConnectionRow(connection: row) } else { WebConnectionPanel(connection: shown) }
+                }
                     .padding(14)
                     .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             }

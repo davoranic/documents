@@ -61,6 +61,28 @@ public enum WebConnector {
         }
     }
 
+    /// What the connector has seen of Claude. A paired Mac says nothing about
+    /// Claude: it may never have signed in, or have been disconnected since,
+    /// which Claude does not tell the connector.
+    public struct Status: Codable, Equatable {
+        /// Milliseconds; when a code was last typed into Claude.
+        public var signedInAt: Int64?
+        /// Seconds; when Claude last came to the connector.
+        public var seenAt: Int64?
+        public init(signedInAt: Int64? = nil, seenAt: Int64? = nil) {
+            self.signedInAt = signedInAt
+            self.seenAt = seenAt
+        }
+
+        public func says(now: Date = Date()) -> String {
+            guard let seenAt else { return "Claude has not used it yet" }
+            let seen = Date(timeIntervalSince1970: TimeInterval(seenAt))
+            if now.timeIntervalSince(seen) < 60 { return "Claude last used it just now" }
+            let words = RelativeDateTimeFormatter()
+            return "Claude last used it \(words.localizedString(for: seen, relativeTo: now))"
+        }
+    }
+
     public enum Problem: LocalizedError {
         case unreachable(String)
         case refused(Int)
@@ -183,6 +205,10 @@ public enum WebConnector {
             let answer = try JSONDecoder().decode(Answer.self, from: try await send("device/pair", method: "POST", body: [String: String]()))
             return (Code(code: answer.code, connectorAddress: answer.address,
                          expires: Date().addingTimeInterval(answer.expiresIn)), answer.deviceToken)
+        }
+
+        public func status() async throws -> Status {
+            try JSONDecoder().decode(Status.self, from: try await send("device/status", method: "GET"))
         }
 
         public func waiting() async throws -> [Item] {
