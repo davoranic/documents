@@ -122,21 +122,16 @@ struct ConnectFirst: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Claude on the web and phone")
-                        if !connection.paired {
-                            Text("claude.ai, and the Claude app on a phone")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        Text(connection.state)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
                     if connection.working {
                         ProgressView().controlSize(.small)
                     } else if connection.code == nil {
                         if connection.paired {
-                            Label("Paired", systemImage: "checkmark.circle.fill")
-                                .labelStyle(.titleAndIcon)
-                                .font(.callout)
-                                .foregroundStyle(.green)
+                            Button("Reconnect…") { connection.pair() }
                         } else {
                             Button("Set Up") { connection.pair() }
                         }
@@ -148,6 +143,7 @@ struct ConnectFirst: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
+            .onAppear { connection.refreshStatus() }
         }
     }
 

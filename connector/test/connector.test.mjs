@@ -97,6 +97,21 @@ test('a link Claude saves waits for the Mac, then is gone', async () => {
   assert.equal(after.links.length, 0)
 })
 
+test('the Mac can tell being paired from Claude being signed in', async () => {
+  const { call } = setUp()
+  const status = async (token) => (await call('/device/status', { token })).json()
+  assert.equal((await call('/device/status')).status, 401)
+  const alone = await (await call('/device/pair', { method: 'POST' })).json()
+  assert.deepEqual(await status(alone.deviceToken), { signedInAt: null, seenAt: null })
+  const { paired } = await signIn(call)
+  const seen = await status(paired.deviceToken)
+  assert.ok(seen.signedInAt > 0 && seen.seenAt > 0)
+  // Reconnecting gives a new code to the same Mac, and a code alone is not a sign-in.
+  const again = await (await call('/device/pair', { method: 'POST', token: paired.deviceToken })).json()
+  assert.equal(again.deviceToken, undefined)
+  assert.equal((await status(paired.deviceToken)).signedInAt, seen.signedInAt)
+})
+
 test('a code is good once, with its own verifier, and the pairing code too', async () => {
   const { call } = setUp()
   const { client, verifier, code, paired } = await signIn(call)

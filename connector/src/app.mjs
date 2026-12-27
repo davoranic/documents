@@ -172,7 +172,9 @@ export function connector({ store, secret, address }) {
     const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
     const payload = tokens.open(given, 'access')
     if (!payload) return null
-    return (await store.get(`account:${payload.a}`)) ? payload.a : null
+    if (!(await store.get(`account:${payload.a}`))) return null
+    await store.set(`seen:${payload.a}`, nowSeconds())
+    return payload.a
   }
 
   async function body(request) {
@@ -340,6 +342,8 @@ ${problem ? `<p class="problem">${escape(problem)}</p>` : ''}
       return json({ error: 'unsupported_grant_type' }, 400)
     }
     if (!(await store.get(`account:${account}`))) return refused('this Mac is no longer paired')
+    if (asked.grant_type === 'authorization_code') await store.set(`signedin:${account}`, Date.now())
+    await store.set(`seen:${account}`, nowSeconds())
     return json({
       access_token: tokens.seal({ k: 'access', a: account, e: nowSeconds() + accessSeconds }),
       token_type: 'Bearer',
@@ -444,6 +448,18 @@ ${problem ? `<p class="problem">${escape(problem)}</p>` : ''}
     return json({ deviceToken, code, expiresIn: pairingSeconds, address: `${origin(request)}/mcp` })
   }
 
+  /**
+   * Whether Claude has signed in, and when it last came. A Mac can be paired
+   * with no Claude signed in. Claude does not say when it is disconnected, so
+   * neither does this: a long silence is all there is to see.
+   */
+  async function status(request) {
+    const account = await device(request)
+    if (!account) return json({ error: 'not paired' }, 401)
+    const time = async (key) => Number(await store.get(`${key}:${account}`)) || null
+    return json({ signedInAt: await time('signedin'), seenAt: await time('seen') })
+  }
+
   async function inbox(request) {
     const account = await device(request)
     if (!account) return json({ error: 'not paired' }, 401)
@@ -473,7 +489,8 @@ ${problem ? `<p class="problem">${escape(problem)}</p>` : ''}
     const account = await device(request)
     if (!account) return json({ error: 'not paired' }, 401)
     const record = JSON.parse((await store.get(`account:${account}`)) ?? '{}')
-    await store.del(`account:${account}`, `inbox:${account}`, `projects:${account}`, `device:${record.device}`)
+    await store.del(`account:${account}`, `inbox:${account}`, `projects:${account}`, `device:${record.device}`,
+      `signedin:${account}`, `seen:${account}`)
     return new Response(null, { status: 204 })
   }
 
@@ -496,6 +513,7 @@ ${problem ? `<p class="problem">${escape(problem)}</p>` : ''}
       if (path === '/token' && method === 'POST') return await token(request)
       if (path === '/mcp') return await mcp(request)
       if (path === '/device/pair' && method === 'POST') return await pair(request)
+      if (path === '/device/status' && method === 'GET') return await status(request)
       if (path === '/device/inbox' && method === 'GET') return await inbox(request)
       if (path === '/device/inbox/collected' && method === 'POST') return await collected(request)
       if (path === '/device/projects' && method === 'PUT') return await projects(request)
